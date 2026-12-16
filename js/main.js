@@ -815,6 +815,9 @@ function goHome() {
   setTitle('');
 }
 
+// Версия приложения на главном экране (в APK — номер сборки).
+$('#app-version').textContent = android?.version?.() ? `Версия ${android.version()}` : 'Веб-версия';
+
 // ---------- Установка, «Открыть с помощью», «Поделиться» ----------
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#install-note').hidden = false; });
