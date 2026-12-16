@@ -1,0 +1,59 @@
+name: Release
+
+# Новая версия: создайте тег vX.Y.Z (например, v1.0.1) — архив соберётся и появится в Releases.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег версии, например v1.0.1'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Версия
+        id: v
+        run: echo "tag=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Собрать архив
+        run: |
+          name="orbita-3d-${{ steps.v.outputs.tag }}"
+          mkdir -p "dist/$name"
+          cp -r index.html manifest.webmanifest sw.js precache.js .nojekyll css js icons vendor README.md "dist/$name/"
+          cat > "dist/$name/ЗАПУСК.txt" <<'TXT'
+          Орбита 3D — как запустить на компьютере:
+            1. Установите Python 3 (python.org), если его нет.
+            2. Откройте терминал в этой папке и выполните:  python3 -m http.server 8080
+            3. Откройте в браузере:  http://localhost:8080
+          Двойной клик по index.html не сработает: браузеры запрещают модули из file://.
+
+          На телефон проще поставить с сайта: https://myrzabek049.github.io/Beta-11/
+          (Chrome → меню ⋮ → «Установить приложение»).
+          TXT
+          cd dist && zip -qr "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256"
+
+      - name: Опубликовать релиз
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          name: Орбита 3D ${{ steps.v.outputs.tag }}
+          files: |
+            dist/*.zip
+            dist/*.zip.sha256
+          body: |
+            ## Установить на телефон (рекомендуется)
+            Откройте **https://myrzabek049.github.io/Beta-11/** в Chrome на Android → меню ⋮ → **«Установить приложение»**.
+            Работает офлайн, AR доступен на устройствах с ARCore.
+
+            ## Скачать архив
+            `orbita-3d-${{ steps.v.outputs.tag }}.zip` ниже — полная копия приложения для своего сервера или запуска на компьютере (инструкция в `ЗАПУСК.txt` внутри).
+
+            Всё бесплатно: без рекламы, подписок и лимитов.
