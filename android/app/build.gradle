@@ -23,6 +23,8 @@ android {
             storePassword System.getenv('ORBITA_STORE_PASSWORD') ?: 'orbita3d'
             keyAlias System.getenv('ORBITA_KEY_ALIAS') ?: 'orbita'
             keyPassword System.getenv('ORBITA_KEY_PASSWORD') ?: 'orbita3d'
+            enableV1Signing true
+            enableV2Signing true
         }
     }
 

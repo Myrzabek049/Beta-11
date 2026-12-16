@@ -874,3 +874,10 @@ if (!android && 'serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
 }
 receiveShared();
+
+// Версия сборки (в APK берётся из приложения).
+{
+  const v = android?.version?.();
+  const el = $('#app-version');
+  if (el) el.textContent = v ? `Версия ${v}` : 'Веб-версия';
+}
