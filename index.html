@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Орбита 3D</title>
+<meta name="description" content="Бесплатный просмотрщик 3D-моделей, сканов и фото 360° с дополненной реальностью. Без рекламы, без подписок, без лимитов.">
+<meta name="theme-color" content="#0e1116">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/addons/",
+    "gifenc": "./vendor/gifenc/gifenc.esm.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app" data-screen="home">
+
+  <!-- Верхняя панель -->
+  <header class="topbar">
+    <button class="icon-btn" id="btn-home" title="На главную" aria-label="На главную">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <div class="title" id="doc-title">Орбита 3D</div>
+    <button class="icon-btn" id="btn-open-top" title="Открыть файл" aria-label="Открыть файл">
+      <svg viewBox="0 0 24 24"><path d="M4 7h6l2 2h8v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M12 12v5M9.5 14.5h5"/></svg>
+    </button>
+  </header>
+
+  <!-- Главный экран -->
+  <main class="home" id="home">
+    <section class="hero">
+      <img src="icons/icon.svg" alt="" class="hero-logo">
+      <h1>Орбита 3D</h1>
+      <p>Модели, 3D-сканы, фото 360° и дополненная реальность.<br>Всё бесплатно: без рекламы, подписок и лимитов.</p>
+    </section>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="file-input" multiple hidden>
+      <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+      <strong>Открыть файл</strong>
+      <span>GLB · glTF · FBX · OBJ+MTL · STL · DAE · 3MF · PLY · PCD · LAS · XYZ · PTS · SPLAT · SPZ · фото и видео 360°</span>
+      <small>Для OBJ выберите сразу .obj, .mtl и текстуры. Файлы никуда не отправляются.</small>
+    </label>
+
+    <div class="home-actions">
+      <button class="tile" data-action="samples"><span class="tile-ic">◆</span>Каталог моделей</button>
+      <button class="tile" data-action="library"><span class="tile-ic">▤</span>Мои файлы</button>
+      <button class="tile" data-action="pano-demo"><span class="tile-ic">◎</span>Пример 360°</button>
+      <button class="tile" data-action="hologram"><span class="tile-ic">▣</span>Голограмма из видео</button>
+      <button class="tile" data-action="cards"><span class="tile-ic">✎</span>AR-карточки</button>
+      <button class="tile" data-action="formats"><span class="tile-ic">?</span>О форматах</button>
+    </div>
+
+    <p class="home-note" id="install-note" hidden>
+      <button class="link" id="btn-install">Установить как приложение</button>: работает без интернета.
+    </p>
+  </main>
+
+  <!-- Просмотр -->
+  <div class="stage" id="stage">
+    <canvas id="canvas"></canvas>
+    <div class="labels" id="labels"></div>
+    <div class="hud" id="hud"></div>
+    <div class="watch-hint" id="hint"></div>
+  </div>
+
+  <!-- Нижние панели -->
+  <section class="sheet" id="sheet">
+    <div class="sheet-grip" id="sheet-grip"></div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </section>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="view"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/></svg>Вид</button>
+    <button data-tab="measure"><svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg>Размеры</button>
+    <button data-tab="print"><svg viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="1"/><path d="M7 14h10v7H7z"/></svg>Печать</button>
+    <button data-tab="ar"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M3 7l9 5 9-5"/></svg>AR</button>
+    <button data-tab="export"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v6h14v-6"/></svg>Экспорт</button>
+  </nav>
+
+  <!-- Оверлей AR (dom-overlay) -->
+  <div class="ar-overlay" id="ar-overlay" hidden>
+    <div class="ar-top">
+      <button class="pill" id="ar-exit">✕ Выйти</button>
+      <span class="ar-status" id="ar-status">Наведите камеру на пол или стол</span>
+    </div>
+    <div class="ar-bottom">
+      <div class="ar-chooser" id="ar-chooser"></div>
+      <div class="ar-edit" id="ar-edit" hidden>
+        <label>Размер <input type="range" id="ar-scale" min="-2" max="2" step="0.01" value="0"></label>
+        <label>Поворот <input type="range" id="ar-rot" min="-180" max="180" step="1" value="0"></label>
+        <div class="row">
+          <button class="pill" id="ar-move">Переставить сюда</button>
+          <button class="pill" id="ar-del">Удалить</button>
+          <button class="pill" id="ar-deselect">Готово</button>
+        </div>
+      </div>
+      <button class="ar-place" id="ar-place">Поставить</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+  <div class="modal" id="modal" hidden><div class="modal-card" id="modal-card"></div></div>
+  <div class="busy" id="busy" hidden><div class="spinner"></div><div id="busy-text">Загрузка…</div></div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
