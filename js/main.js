@@ -18,6 +18,7 @@ const pano = new PanoViewer(viewer);
 window.orbita = { viewer, THREE }; // для отладки в консоли
 
 const android = window.OrbitaAndroid || null;
+let installEvt = null;
 
 const state = {
   name: '',
@@ -77,15 +78,15 @@ function modal(html, onMount) {
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function setScreen(s) { app.dataset.screen = s; requestAnimationFrame(() => viewer.resize()); }
-function setTitle(t) { $('#doc-title').textContent = t || 'Орбита 3D'; document.title = t ? `${t} — Орбита 3D` : 'Орбита 3D'; }
+function setTitle(t) { $('#v-title').innerHTML = `<span>${esc(t || 'Модель')}</span>`; document.title = t ? `${t} — Орбита 3D` : 'Орбита 3D'; }
 
 // ---------- Открытие файлов ----------
 const fileInput = $('#file-input');
 fileInput.addEventListener('change', () => { if (fileInput.files.length) openFiles([...fileInput.files]); fileInput.value = ''; });
-$('#btn-open-top').onclick = () => fileInput.click();
-const dz = $('#dropzone');
-['dragenter', 'dragover'].forEach((e) => document.addEventListener(e, (ev) => { ev.preventDefault(); dz.classList.add('over'); }));
-['dragleave', 'drop'].forEach((e) => document.addEventListener(e, (ev) => { ev.preventDefault(); if (e === 'drop' || ev.target === dz) dz.classList.remove('over'); }));
+/** Открывает системный выбор файлов. accept — подсказка для фильтра (необязательно). */
+function pickFiles(accept = '') { fileInput.accept = accept; fileInput.click(); }
+['dragenter', 'dragover'].forEach((e) => document.addEventListener(e, (ev) => { ev.preventDefault(); $('.import-card')?.classList.add('over'); }));
+['dragleave', 'drop'].forEach((e) => document.addEventListener(e, (ev) => { ev.preventDefault(); $('.import-card')?.classList.remove('over'); }));
 document.addEventListener('drop', (e) => { const f = [...(e.dataTransfer?.files || [])]; if (f.length) openFiles(f); });
 
 async function openFiles(files, { save = true, libraryId = null } = {}) {
@@ -93,7 +94,7 @@ async function openFiles(files, { save = true, libraryId = null } = {}) {
   if (!primary) {
     const media = files.find((f) => IMAGE_EXT.includes(ext(f.name)) || VIDEO_EXT.includes(ext(f.name)));
     if (media) return openMedia(media, files);
-    toast('Не узнал формат файла. Откройте «О форматах», чтобы увидеть список.');
+    toast('Не узнал формат файла. Список форматов — в «Настройки → Форматы».');
     return;
   }
   busy(true, `Открываю ${primary.name}…`);
@@ -102,7 +103,9 @@ async function openFiles(files, { save = true, libraryId = null } = {}) {
     showModel(res, primary.name.replace(/\.[^.]+$/, ''));
     state.files = files;
     state.libraryId = libraryId;
-    if (save && !libraryId) saveToLibrary(files, primary.name, res.kind);
+    state.sampleId = null;
+    updateFav();
+    if (save && !libraryId) saveToLibrary(files, primary.name, res.kind).then(updateFav);
     if (libraryId) lib.updateEntry(libraryId, { opened: Date.now() });
   } catch (e) {
     console.error(e);
@@ -160,6 +163,8 @@ function showModel(res, name) {
   measure.setEnabled(false);
   viewer.setObject(res.object, { animations: res.animations, upAxis: res.upAxis });
   viewer.modelScale = 1;
+  viewer.autoRotate = localStorage.getItem('orbita-spin') === '1';
+  applyGridPref();
   state.kind = res.kind;
   state.name = name;
   state.note = res.note || '';
@@ -168,7 +173,8 @@ function showModel(res, name) {
   setTitle(name);
   setScreen('viewer');
   updateHud();
-  selectTab(state.tab && state.tab !== 'pano' ? state.tab : null);
+  selectTab(null);
+  setLightButton();
   if (res.note) toast(res.note, 4500);
 }
 
@@ -221,8 +227,10 @@ canvas.addEventListener('pointerup', (e) => {
 
 // ---------- Вкладки и нижняя панель ----------
 const sheet = $('#sheet');
-$('#sheet-grip').onclick = () => openSheet(!sheet.classList.contains('open'));
-document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => selectTab(state.tab === b.dataset.tab && sheet.classList.contains('open') ? null : b.dataset.tab));
+const SHEET_TITLES = { view: 'Внешний вид', measure: 'Размеры', print: '3D-печать', ar: 'Дополненная реальность', export: 'Экспорт', pano: 'Панорама 360°' };
+$('#sheet-grip').onclick = () => selectTab(null);
+$('#sheet-close').onclick = () => selectTab(null);
+document.querySelectorAll('[data-tool]').forEach((b) => b.onclick = () => selectTab(state.tab === b.dataset.tool && sheet.classList.contains('open') ? null : b.dataset.tool));
 
 function openSheet(on) {
   sheet.classList.toggle('open', on);
@@ -235,7 +243,8 @@ function openSheet(on) {
 function selectTab(tab) {
   if (state.tab === 'measure' && tab !== 'measure') measure.setEnabled(false);
   state.tab = tab;
-  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tab));
+  $('#sheet-title').textContent = SHEET_TITLES[tab] || '';
   openSheet(!!tab);
   if (tab) renderTab();
 }
@@ -291,7 +300,7 @@ function tabView() {
       ${seg('clipaxis', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], v.clip.axis)}
       <label class="field">Положение<input type="range" min="0" max="1" step="0.002" value="${v.clip.value}" data-input="clip"></label>
       <label class="switch">Обратная сторона <input type="checkbox" data-check="clipflip" ${v.clip.flip ? 'checked' : ''}></label>` : ''}`}
-    <div class="row" style="margin-top:12px"><button class="btn" data-act="reframe">Сбросить вид</button><button class="btn" data-act="library">Мои файлы</button></div>`;
+    <div class="row" style="margin-top:12px"><button class="btn" data-act="reframe">Сбросить вид</button></div>`;
 }
 
 function dims() {
@@ -494,11 +503,11 @@ async function onAct(act, btn) {
     case 'light-reset': viewer.setLight({ azimuth: 25, elevation: 62, power: 1 }); renderTab(); break;
     case 'anim-toggle': viewer.pauseAnimations(viewer.mixer.timeScale !== 0); renderTab(); break;
     case 'mreset': measure.reset(); break;
-    case 'library': showLibrary(); break;
+    case 'library': state.libTab = 'files'; showHub('library'); break;
     case 'hologram': showHologramPicker(); break;
     case 'cards': showCardEditor(); break;
     case 'ar-start': startAR(); break;
-    case 'home': goHome(); break;
+    case 'home': showHub(state.hub); break;
     case 'shot': case 'shot-pano': {
       const sz = state.shotSize || '2';
       busy(true, 'Сохраняю снимок…');
@@ -691,86 +700,14 @@ function showCard(card) {
   selectTab('ar');
 }
 
-// ---------- Каталог и «Мои файлы» ----------
-function showSamples() {
-  const cats = [...new Set(SAMPLES.map((s) => s.cat))];
-  const favs = new Set(JSON.parse(localStorage.getItem('orbita-fav-samples') || '[]'));
-  const render = (q = '', cat = '') => SAMPLES
-    .filter((s) => (!cat || (cat === '★' ? favs.has(s.id) : s.cat === cat)) && s.name.toLowerCase().includes(q.toLowerCase()))
-    .map((s) => `<div class="item"><button class="thumb" data-sample="${s.id}">${s.icon}</button><button class="grow" style="text-align:left;background:none;border:0" data-sample="${s.id}"><div class="name">${esc(s.name)}</div><div class="sub">${esc(s.cat)}${s.animated ? ' · анимация' : ''}</div></button><button class="star ${favs.has(s.id) ? 'on' : ''}" data-fav="${s.id}">★</button></div>`).join('') || '<p class="note">Ничего не найдено</p>';
-  modal(`
-    <div class="modal-head"><h2>Каталог моделей</h2><button class="icon-btn" data-close>✕</button></div>
-    <p class="note">Все модели бесплатны и строятся прямо на устройстве — интернет не нужен.</p>
-    <input class="field" style="width:100%;margin-bottom:8px" placeholder="Поиск" data-q>
-    <div class="seg" data-cats style="margin-bottom:10px"><button data-c="" class="on">Все</button><button data-c="★">★ Избранное</button>${cats.map((c) => `<button data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-    <div class="list" data-list>${render()}</div>`, (el, close) => {
-    let cat = '';
-    const list = el.querySelector('[data-list]');
-    const q = el.querySelector('[data-q]');
-    const bind = () => {
-      list.querySelectorAll('[data-sample]').forEach((b) => b.onclick = () => { close(); openSample(b.dataset.sample); });
-      list.querySelectorAll('[data-fav]').forEach((b) => b.onclick = () => {
-        const id = b.dataset.fav;
-        favs.has(id) ? favs.delete(id) : favs.add(id);
-        localStorage.setItem('orbita-fav-samples', JSON.stringify([...favs]));
-        list.innerHTML = render(q.value, cat); bind();
-      });
-    };
-    q.oninput = () => { list.innerHTML = render(q.value, cat); bind(); };
-    el.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => {
-      cat = b.dataset.c;
-      el.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('on', x === b));
-      list.innerHTML = render(q.value, cat); bind();
-    });
-    bind();
-  });
-}
-
 function openSample(id) {
   const res = buildSample(id);
   showModel(res, res.name);
   state.unit = 'mm'; measure.setUnit(UNITS.mm);
   state.files = null;
-}
-
-async function showLibrary() {
-  const [entries, info] = await Promise.all([lib.listEntries().catch(() => []), lib.storageInfo()]);
-  const thumbs = [];
-  const kindName = { model: 'Модель', points: 'Облако точек', pano: 'Фото 360°', video360: 'Видео 360°' };
-  const render = (q = '') => entries.filter((e) => e.name.toLowerCase().includes(q.toLowerCase())).map((e) => {
-    let img = '<span class="thumb">◆</span>';
-    if (e.thumb) { const u = URL.createObjectURL(e.thumb); thumbs.push(u); img = `<img class="thumb" src="${u}" alt="">`; }
-    return `<div class="item">${img}<button class="grow" style="text-align:left;background:none;border:0" data-open="${e.id}"><div class="name">${esc(e.name)}</div><div class="sub">${kindName[e.kind] || ''} · ${lib.formatBytes(e.size)} · ${new Date(e.added).toLocaleDateString('ru')}</div></button><button class="star ${e.fav ? 'on' : ''}" data-fav="${e.id}">★</button><button class="btn" data-del="${e.id}">✕</button></div>`;
-  }).join('') || '<p class="note">Здесь появятся файлы, которые вы открывали. Они хранятся только на этом устройстве.</p>';
-  modal(`
-    <div class="modal-head"><h2>Мои файлы</h2><button class="icon-btn" data-close>✕</button></div>
-    ${info ? `<p class="note">Занято: ${lib.formatBytes(info.usage)} из доступных ${lib.formatBytes(info.quota)}. Ограничений по количеству нет.</p>` : ''}
-    <input class="field" style="width:100%;margin-bottom:8px" placeholder="Поиск" data-q>
-    <div class="list" data-list>${render()}</div>`, (el, close) => {
-    const list = el.querySelector('[data-list]');
-    const q = el.querySelector('[data-q]');
-    const bind = () => {
-      list.querySelectorAll('[data-open]').forEach((b) => b.onclick = async () => {
-        close();
-        const e = await lib.getEntry(b.dataset.open);
-        const files = lib.entryFiles(e);
-        if (e.kind === 'pano' || e.kind === 'video360') openPano(files[0], e.name, e.kind === 'video360');
-        else openFiles(files, { libraryId: e.id });
-      });
-      list.querySelectorAll('[data-fav]').forEach((b) => b.onclick = async () => {
-        const e = entries.find((x) => x.id === b.dataset.fav);
-        e.fav = !e.fav; await lib.updateEntry(e.id, { fav: e.fav });
-        b.classList.toggle('on', e.fav);
-      });
-      list.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
-        await lib.deleteEntry(b.dataset.del);
-        entries.splice(entries.findIndex((x) => x.id === b.dataset.del), 1);
-        list.innerHTML = render(q.value); bind();
-      });
-    };
-    q.oninput = () => { list.innerHTML = render(q.value); bind(); };
-    bind();
-  });
+  state.libraryId = null;
+  state.sampleId = id;
+  updateFav();
 }
 
 function showFormats() {
@@ -795,33 +732,361 @@ function showFormats() {
     <p class="note">Все файлы открываются на устройстве и никуда не загружаются.</p>`);
 }
 
-// ---------- Главный экран ----------
-document.querySelectorAll('[data-action]').forEach((b) => b.onclick = () => {
-  const a = b.dataset.action;
-  if (a === 'samples') showSamples();
-  if (a === 'library') showLibrary();
-  if (a === 'pano-demo') openPano(demoPanorama(), 'Пример панорамы');
-  if (a === 'hologram') showHologramPicker();
-  if (a === 'cards') showCardEditor();
-  if (a === 'formats') showFormats();
-});
-$('#btn-home').onclick = goHome;
-function goHome() {
+// ---------- Разделы: главная, библиотека, AR, настройки ----------
+const ICON = {
+  cube: '<svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M3 7l9 5 9-5"/></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>',
+  dots: '<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>',
+  scan: '<svg viewBox="0 0 24 24"><circle cx="7" cy="8" r="1.2"/><circle cx="12" cy="6" r="1.2"/><circle cx="17" cy="9" r="1.2"/><circle cx="9" cy="13" r="1.2"/><circle cx="15" cy="14" r="1.2"/><circle cx="12" cy="18" r="1.2"/></svg>',
+  pano: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  holo: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>',
+  text: '<svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M9 19h6"/></svg>',
+  ar: '<svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M12 7l4.5 2.5v5L12 17l-4.5-2.5v-5z"/></svg>',
+  grid: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>',
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg>',
+  download: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  ruler: '<svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg>',
+};
+const KIND_NAME = { model: 'Модель', points: 'Облако точек', pano: 'Фото 360°', video360: 'Видео 360°' };
+const sampleFavs = () => new Set(JSON.parse(localStorage.getItem('orbita-fav-samples') || '[]'));
+const saveSampleFavs = (set) => localStorage.setItem('orbita-fav-samples', JSON.stringify([...set]));
+const hub = $('#hub');
+let thumbURLs = [];
+function thumbURL(blob) { const u = URL.createObjectURL(blob); thumbURLs.push(u); return u; }
+function freeThumbs() { thumbURLs.forEach((u) => URL.revokeObjectURL(u)); thumbURLs = []; }
+const extOf = (name) => (name.split('.').pop() || '').toUpperCase();
+const rowBtn = (act, ic, color, t, s, extra = '') => `<button class="row-btn" data-h="${act}" ${extra}><span class="ic ${color}">${ICON[ic]}</span><span class="grow"><div class="t">${t}</div>${s ? `<div class="s">${s}</div>` : ''}</span>${ICON.chev}</button>`;
+
+state.hub = 'home';
+state.libTab = 'files';
+state.libQuery = '';
+
+async function showHub(name = state.hub) {
+  state.hub = name;
   viewer.setLightDrag(false);
   pano.close();
   measure.setEnabled(false);
   selectTab(null);
-  setScreen('home');
-  setTitle('');
+  setScreen(name);
+  document.title = 'Орбита 3D';
+  document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === name));
+  freeThumbs();
+  const render = { home: renderHome, library: renderLibrary, arhub: renderARHub, settings: renderSettings }[name];
+  hub.innerHTML = await render();
+  bindHub();
+}
+document.querySelectorAll('[data-nav]').forEach((b) => b.onclick = () => { hub.scrollTop = 0; showHub(b.dataset.nav); });
+$('#fab').onclick = showImportSheet;
+
+async function renderHome() {
+  const entries = await lib.listEntries().catch(() => []);
+  const recent = [...entries].sort((a, b) => b.opened - a.opened).slice(0, 12);
+  const favCount = entries.filter((e) => e.fav).length + sampleFavs().size;
+  return `
+    <div class="hub-top"><img class="logo" src="icons/icon.svg" alt=""><h1>Орбита 3D</h1></div>
+    <div class="import-card">
+      <div class="fmt-icons">
+        <div class="fmt">${ICON.file}OBJ</div>
+        <div class="fmt main">${ICON.cube}GLB</div>
+        <div class="fmt">${ICON.file}STL</div>
+      </div>
+      <button class="btn-pill" data-h="pick">${ICON.folder}Выбрать файл</button>
+      <p>GLB, glTF, FBX, OBJ, STL, DAE, 3MF, сканы и фото 360° — из памяти телефона, облака или любого приложения. Можно перетащить файл сюда.</p>
+    </div>
+    ${recent.length ? `
+      <div class="section-head"><h2>Недавние</h2><button class="link" data-h="go-library">Все</button></div>
+      <div class="carousel">${recent.map((e) => `
+        <button class="card" data-open="${e.id}">
+          <div class="pic">${e.thumb ? `<img src="${thumbURL(e.thumb)}" alt="">` : '◆'}</div>
+          <div class="t">${esc(e.name.replace(/\.[^.]+$/, ''))}</div><div class="s">${extOf(e.name)}</div>
+        </button>`).join('')}</div>` : ''}
+    <div class="section-head"><h2>Коллекция</h2></div>
+    <div class="grid2">
+      <button class="big-tile" data-h="lib-files"><span class="ic blue">${ICON.folder}</span><span class="t">Мои файлы</span><span class="s">${entries.length ? `${entries.length} шт. · хранятся на устройстве` : 'Всё, что вы открывали'}</span></button>
+      <button class="big-tile" data-h="lib-fav"><span class="ic amber">${ICON.star}</span><span class="t">Избранное</span><span class="s">${favCount ? `${favCount} шт.` : 'Отмечайте модели звёздочкой'}</span></button>
+    </div>
+    <div class="section-head"><h2>Каталог</h2><button class="link" data-h="lib-catalog">Показать все</button></div>
+    <div class="carousel">${SAMPLES.map((x) => `
+      <button class="card" data-sample="${x.id}"><div class="pic">${x.icon}</div><div class="t">${esc(x.name)}</div><div class="s">${esc(x.cat)}</div></button>`).join('')}</div>
+    <div class="section-head"><h2>Попробуйте</h2></div>
+    <div class="group">
+      ${rowBtn('pano-demo', 'pano', 'teal', 'Пример панорамы 360°', 'Осмотритесь пальцем или поворотом телефона')}
+      ${rowBtn('hologram', 'holo', 'rose', 'Голограмма', 'Видео на зелёном фоне — в вашей комнате')}
+    </div>`;
 }
 
-// Версия приложения на главном экране (в APK — номер сборки).
-$('#app-version').textContent = android?.version?.() ? `Версия ${android.version()}` : 'Веб-версия';
+async function renderLibrary() {
+  const q = state.libQuery.toLowerCase();
+  const tab = state.libTab;
+  const info = tab === 'files' ? await lib.storageInfo() : null;
+  let items = '';
+  if (tab === 'catalog' || tab === 'fav') {
+    const favs = sampleFavs();
+    const samples = SAMPLES.filter((x) => (tab === 'catalog' || favs.has(x.id)) && x.name.toLowerCase().includes(q));
+    items += samples.map((x) => `
+      <div class="lib-item"><div class="pic">${x.icon}</div>
+        <button class="open" data-sample="${x.id}"><div class="t">${esc(x.name)}</div><div class="s">${esc(x.cat)}${x.animated ? ' · анимация' : ''} · встроенная</div></button>
+        <button class="dots" data-smenu="${x.id}" aria-label="Действия">${ICON.dots}</button></div>`).join('');
+  }
+  if (tab === 'files' || tab === 'fav') {
+    const entries = (await lib.listEntries().catch(() => [])).filter((e) => (tab === 'files' || e.fav) && e.name.toLowerCase().includes(q));
+    items = entries.map((e) => `
+      <div class="lib-item"><div class="pic">${e.thumb ? `<img src="${thumbURL(e.thumb)}" alt="">` : '◆'}</div>
+        <button class="open" data-open="${e.id}"><div class="t">${e.fav ? '★ ' : ''}${esc(e.name.replace(/\.[^.]+$/, ''))}</div>
+          <div class="s">${extOf(e.name)}, ${lib.formatBytes(e.size)} · ${new Date(e.added).toLocaleDateString('ru', { day: 'numeric', month: 'short', year: 'numeric' })}</div></button>
+        <button class="dots" data-emenu="${e.id}" aria-label="Действия">${ICON.dots}</button></div>`).join('') + items;
+  }
+  const empty = { files: 'Здесь появятся файлы, которые вы открывали. Они хранятся только на этом устройстве.', fav: 'Пока пусто. Отметьте модель сердечком в просмотре или через «⋯».', catalog: 'Ничего не найдено.' }[tab];
+  return `
+    <div class="hub-top"><h1>Библиотека</h1><button class="round" data-h="pick" aria-label="Открыть файл"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <div class="segtabs">${[['files', 'Мои файлы'], ['catalog', 'Каталог'], ['fav', 'Избранное']].map(([k, l]) => `<button data-libtab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input data-libq placeholder="${tab === 'catalog' ? 'Поиск в каталоге' : 'Поиск по названию'}" value="${esc(state.libQuery)}"></label>
+    ${info ? `<div class="storage">Занято ${lib.formatBytes(info.usage)} из ${lib.formatBytes(info.quota)} · ограничений по количеству нет</div>` : ''}
+    <div class="lib-list">${items || `<div class="empty">${empty}</div>`}</div>`;
+}
+
+async function renderARHub() {
+  const supported = await ARSession.supported();
+  const status = android ? 'В приложении модели открываются в AR через «Сервисы Google Play для AR».'
+    : supported ? 'AR доступен на этом устройстве.' : 'Для AR в браузере нужен Chrome на Android с поддержкой ARCore.';
+  return `
+    <div class="hub-top"><h1>AR</h1></div>
+    <p class="note">${status}</p>
+    <div class="group-title">Модели</div>
+    <div class="group">
+      ${rowBtn('ar-model', 'cube', 'amber', 'Поставить модель в комнате', 'Откройте файл или модель из библиотеки, затем — AR')}
+      ${rowBtn('lib-catalog', 'grid', 'blue', 'Модель из каталога', '12 встроенных моделей — без интернета')}
+    </div>
+    <div class="group-title">Видео и надписи</div>
+    <div class="group">
+      ${rowBtn('hologram', 'holo', 'rose', 'Голограмма', 'Своё видео на зелёном фоне или встроенный пример')}
+      ${rowBtn('cards', 'text', 'violet', 'AR-карточки', 'Текст, фото или видео на стене или столе')}
+    </div>
+    <div class="group-title">Фото</div>
+    <div class="group">
+      ${rowBtn('pick-media', 'pano', 'teal', 'Фото и видео 360°', 'Осмотритесь внутри панорамы')}
+    </div>`;
+}
+
+async function renderSettings() {
+  const theme = localStorage.getItem('orbita-theme') || 'system';
+  const info = await lib.storageInfo();
+  const prev = (bg, bar, dot) => `<div class="prev" style="background:${bg}"><i style="top:12px;background:${bar}"></i><i style="top:26px;right:30px;background:${dot}"></i><i style="top:62px;background:${bar}"></i><i style="top:74px;right:24px;background:${bar}"></i></div>`;
+  const version = android?.version?.();
+  return `
+    <div class="hub-top"><h1>Настройки</h1></div>
+    <div class="group-title">Оформление</div>
+    <div class="group"><div class="themes">
+      ${[['system', 'Как в системе', `<div class="prev" style="background:linear-gradient(90deg,#f3f4f7 50%,#0e1116 50%)"><i style="top:12px;background:#ffb547"></i><i style="top:62px;background:#888"></i></div>`],
+         ['light', 'Светлая', prev('#f3f4f7', '#cfd4db', '#e8901a')],
+         ['dark', 'Тёмная', prev('#0e1116', '#2b323d', '#ffb547')]].map(([k, l, p]) => `
+        <button class="theme-opt ${k === theme ? 'on' : ''}" data-theme-opt="${k}">${p}<span>${l}</span><span class="dot"></span></button>`).join('')}
+    </div></div>
+    <div class="group-title">Просмотр</div>
+    <div class="group" style="padding:4px 14px">
+      <label class="switch">Сетка на полу по умолчанию <input type="checkbox" data-set="grid" ${localStorage.getItem('orbita-grid') !== '0' ? 'checked' : ''}></label>
+      <label class="switch">Автоповорот при открытии <input type="checkbox" data-set="spin" ${localStorage.getItem('orbita-spin') === '1' ? 'checked' : ''}></label>
+    </div>
+    <div class="group-title">Хранилище</div>
+    <div class="group">
+      ${rowBtn('lib-files', 'folder', 'blue', 'Мои файлы', info ? `Занято ${lib.formatBytes(info.usage)}` : '')}
+      ${rowBtn('clear-lib', 'trash', 'slate', 'Очистить «Мои файлы»', 'Удалить все сохранённые копии с устройства')}
+    </div>
+    <div class="group-title">О приложении</div>
+    <div class="group">
+      ${rowBtn('formats', 'info', 'teal', 'Поддерживаемые форматы', '14 форматов моделей, сканов и 360°')}
+      ${rowBtn('update', 'download', 'green', 'Скачать последнюю версию', version ? `Установлена ${version}` : 'APK для Android на GitHub')}
+    </div>
+    <p class="note" style="text-align:center;margin-top:18px">Орбита 3D${version ? ` ${version}` : ''} · бесплатно, без рекламы и лимитов</p>
+    <p class="note" style="text-align:center" id="install-note" ${installEvt ? '' : 'hidden'}><button class="link" data-h="install">Установить как приложение</button></p>`;
+}
+
+function bindHub() {
+  hub.querySelectorAll('[data-h]').forEach((b) => b.onclick = () => hubAction(b.dataset.h));
+  hub.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => openEntry(b.dataset.open));
+  hub.querySelectorAll('[data-sample]').forEach((b) => b.onclick = () => openSample(b.dataset.sample));
+  hub.querySelectorAll('[data-libtab]').forEach((b) => b.onclick = () => { state.libTab = b.dataset.libtab; showHub('library'); });
+  hub.querySelectorAll('[data-emenu]').forEach((b) => b.onclick = () => entryMenu(b.dataset.emenu));
+  hub.querySelectorAll('[data-smenu]').forEach((b) => b.onclick = () => sampleMenu(b.dataset.smenu));
+  hub.querySelectorAll('[data-theme-opt]').forEach((b) => b.onclick = () => { setTheme(b.dataset.themeOpt); showHub('settings'); });
+  hub.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => {
+    if (c.dataset.set === 'grid') { localStorage.setItem('orbita-grid', c.checked ? '1' : '0'); applyGridPref(); }
+    if (c.dataset.set === 'spin') localStorage.setItem('orbita-spin', c.checked ? '1' : '0');
+  });
+  const q = hub.querySelector('[data-libq]');
+  if (q) q.oninput = () => {
+    state.libQuery = q.value;
+    clearTimeout(q.t);
+    q.t = setTimeout(async () => {
+      const pos = q.selectionStart;
+      await showHub('library');
+      const n = hub.querySelector('[data-libq]'); n.focus(); n.setSelectionRange(pos, pos);
+    }, 250);
+  };
+}
+
+async function hubAction(a) {
+  switch (a) {
+    case 'pick': pickFiles(); break;
+    case 'pick-media': pickFiles('image/*,video/*'); break;
+    case 'go-library': state.libTab = 'files'; showHub('library'); break;
+    case 'lib-files': state.libTab = 'files'; showHub('library'); break;
+    case 'lib-fav': state.libTab = 'fav'; showHub('library'); break;
+    case 'lib-catalog': state.libTab = 'catalog'; showHub('library'); break;
+    case 'pano-demo': openPano(demoPanorama(), 'Пример панорамы'); break;
+    case 'hologram': showHologramPicker(); break;
+    case 'cards': showCardEditor(); break;
+    case 'formats': showFormats(); break;
+    case 'install': if (installEvt) { installEvt.prompt(); await installEvt.userChoice; installEvt = null; showHub('settings'); } break;
+    case 'update': window.open('https://github.com/Myrzabek049/Beta-11/releases/latest', '_blank'); break;
+    case 'ar-model': {
+      if (viewer.object && (state.kind === 'model' || state.kind === 'points')) { setScreen('viewer'); startAR(); break; }
+      const recent = (await lib.listEntries().catch(() => [])).find((e) => e.kind === 'model');
+      if (recent) { await openEntry(recent.id); selectTab('ar'); } else { toast('Сначала откройте 3D-модель'); pickFiles(); }
+      break;
+    }
+    case 'clear-lib': confirmBox('Очистить «Мои файлы»?', 'Сохранённые копии удалятся с этого устройства. Сами исходные файлы останутся на месте.', 'Очистить', async () => {
+      for (const e of await lib.listEntries()) await lib.deleteEntry(e.id);
+      toast('«Мои файлы» очищены'); showHub('settings');
+    }); break;
+  }
+}
+
+async function openEntry(id) {
+  const e = await lib.getEntry(id);
+  if (!e) return;
+  const files = lib.entryFiles(e);
+  if (e.kind === 'pano' || e.kind === 'video360') await openPano(files[0], e.name, e.kind === 'video360');
+  else await openFiles(files, { libraryId: e.id });
+}
+
+function actionSheet(title, rows) {
+  modal(`<div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" data-close>✕</button></div>
+    <div class="group">${rows.map(([k, ic, color, t]) => `<button class="row-btn" data-row="${k}"><span class="ic ${color}">${ICON[ic]}</span><span class="grow"><div class="t">${t}</div></span></button>`).join('')}</div>`,
+  (el, close) => el.querySelectorAll('[data-row]').forEach((b) => b.onclick = () => { close(); rows.find((r) => r[0] === b.dataset.row)[4](); }));
+}
+
+function confirmBox(title, text, okLabel, onOk) {
+  modal(`<div class="modal-head"><h2>${esc(title)}</h2></div><p class="note">${esc(text)}</p>
+    <div class="row" style="margin-top:12px"><button class="btn" data-close>Отмена</button><button class="btn primary" data-ok>${esc(okLabel)}</button></div>`,
+  (el, close) => { el.querySelector('[data-ok]').onclick = () => { close(); onOk(); }; });
+}
+
+async function entryMenu(id) {
+  const e = await lib.getEntry(id);
+  if (!e) return;
+  actionSheet(e.name, [
+    ['open', 'cube', 'amber', 'Открыть', () => openEntry(id)],
+    ['fav', 'star', 'amber', e.fav ? 'Убрать из избранного' : 'В избранное', async () => { await lib.updateEntry(id, { fav: !e.fav }); showHub(state.hub); }],
+    ['rename', 'text', 'violet', 'Переименовать', () => renameEntry(e)],
+    ['share', 'download', 'green', 'Сохранить копию файла', async () => { const f = lib.entryFiles(e)[0]; savedToast(await shareOrDownload(f, f.name)); }],
+    ['del', 'trash', 'slate', 'Удалить с устройства', () => confirmBox('Удалить?', `«${e.name}» удалится из «Моих файлов».`, 'Удалить', async () => { await lib.deleteEntry(id); showHub(state.hub); })],
+  ]);
+}
+
+function renameEntry(e) {
+  modal(`<div class="modal-head"><h2>Переименовать</h2><button class="icon-btn" data-close>✕</button></div>
+    <label class="field">Название<input data-name value="${esc(e.name)}"></label>
+    <button class="btn primary wide" style="margin-top:12px" data-ok>Сохранить</button>`, (el, close) => {
+    const inp = el.querySelector('[data-name]');
+    inp.focus(); inp.select();
+    el.querySelector('[data-ok]').onclick = async () => { const n = inp.value.trim(); if (!n) return; await lib.updateEntry(e.id, { name: n }); close(); showHub(state.hub); };
+  });
+}
+
+function sampleMenu(id) {
+  const x = SAMPLES.find((s) => s.id === id);
+  const favs = sampleFavs();
+  actionSheet(x.name, [
+    ['open', 'cube', 'amber', 'Открыть', () => openSample(id)],
+    ['fav', 'star', 'amber', favs.has(id) ? 'Убрать из избранного' : 'В избранное', () => { favs.has(id) ? favs.delete(id) : favs.add(id); saveSampleFavs(favs); showHub(state.hub); }],
+  ]);
+}
+
+function showImportSheet() {
+  modal(`<div class="modal-head"><h2>Открыть</h2><button class="icon-btn" data-close>✕</button></div>
+    <div class="group-title">Модели</div>
+    <div class="group">
+      ${rowBtn('model', 'cube', 'blue', 'Открыть 3D-модель', 'GLB, glTF, FBX, OBJ + MTL, STL, DAE, 3MF')}
+      ${rowBtn('scan', 'scan', 'violet', 'Открыть 3D-скан', 'Сплаты и облака точек: PLY, SPZ, SPLAT, PCD, LAS, XYZ, PTS')}
+      ${rowBtn('catalog', 'grid', 'amber', 'Модель из каталога', 'Встроенные модели — без интернета')}
+    </div>
+    <div class="group-title">Фото</div>
+    <div class="group">${rowBtn('media', 'pano', 'green', 'Фото и видео 360°', 'Осмотритесь внутри панорамы')}</div>
+    <div class="group-title">Дополненная реальность</div>
+    <div class="group">
+      ${rowBtn('holo', 'holo', 'rose', 'Голограмма', 'Видео с телефона на зелёном фоне')}
+      ${rowBtn('cards', 'text', 'violet', 'AR-карточки', 'Свой текст, фото или видео в комнате')}
+    </div>
+    <p class="note">Для OBJ выберите сразу .obj, .mtl и текстуры. Файлы открываются на устройстве и никуда не отправляются.</p>`,
+  (el, close) => el.querySelectorAll('[data-h]').forEach((b) => b.onclick = () => {
+    close();
+    ({ model: () => pickFiles(), scan: () => pickFiles(), media: () => pickFiles('image/*,video/*'),
+      catalog: () => { state.libTab = 'catalog'; showHub('library'); }, holo: showHologramPicker, cards: showCardEditor })[b.dataset.h]();
+  }));
+}
+
+function setTheme(t) {
+  localStorage.setItem('orbita-theme', t);
+  document.documentElement.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'system' && !matchMedia('(prefers-color-scheme: light)').matches);
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#0e1116' : '#f3f4f7';
+}
+setTheme(localStorage.getItem('orbita-theme') || 'system');
+
+function applyGridPref() {
+  viewer.gridForced = false;
+  if (localStorage.getItem('orbita-grid') === '0' && viewer.lighting === 'gridstudio') viewer.setGrid(false);
+}
+
+// ---------- Панели над моделью ----------
+function updateFav() {
+  const b = $('[data-v="fav"]');
+  const on = state.sampleId ? sampleFavs().has(state.sampleId) : false;
+  b.classList.toggle('on', on);
+  if (state.libraryId) lib.getEntry(state.libraryId).then((e) => b.classList.toggle('on', !!e?.fav));
+}
+function setLightButton() { $('[data-v="light"]').classList.toggle('on', viewer.lightDrag); }
+
+document.querySelectorAll('[data-v]').forEach((b) => b.onclick = async () => {
+  switch (b.dataset.v) {
+    case 'back': showHub(state.hub); break;
+    case 'reset': viewer.stand.rotation.y = 0; viewer.frame(); break;
+    case 'fit': viewer.frame(); break;
+    case 'light':
+      viewer.setLightDrag(!viewer.lightDrag); setLightButton();
+      hint(viewer.lightDrag ? 'Ведите пальцем — свет двигается за ним' : 'Снова вращается модель');
+      if (state.tab === 'view') renderTab();
+      break;
+    case 'fav':
+      if (state.sampleId) { const f = sampleFavs(); f.has(state.sampleId) ? f.delete(state.sampleId) : f.add(state.sampleId); saveSampleFavs(f); }
+      else if (state.libraryId) { const e = await lib.getEntry(state.libraryId); await lib.updateEntry(state.libraryId, { fav: !e?.fav }); }
+      else { toast('Эту модель нельзя добавить в избранное'); return; }
+      updateFav();
+      toast(b.classList.contains('on') ? 'Убрано из избранного' : 'Добавлено в избранное', 1500);
+      break;
+    case 'more': {
+      const rows = [
+        ['view', 'grid', 'amber', 'Внешний вид', () => selectTab('view')],
+        ['measure', 'ruler', 'teal', 'Размеры и линейка', () => selectTab('measure')],
+        ['print', 'cube', 'blue', '3D-печать', () => selectTab('print')],
+        ['export', 'download', 'green', 'Снимок, видео, экспорт', () => selectTab('export')],
+        ['ar', 'ar', 'violet', 'Открыть в AR', () => selectTab('ar')],
+      ];
+      if (state.kind === 'pano') rows.splice(0, rows.length, ['pano', 'pano', 'teal', 'Настройки панорамы', () => selectTab('pano')]);
+      rows.push(['close', 'trash', 'slate', 'Закрыть', () => showHub(state.hub)]);
+      actionSheet(state.name || 'Модель', rows);
+      break;
+    }
+  }
+});
 
 // ---------- Установка, «Открыть с помощью», «Поделиться» ----------
-let installEvt = null;
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#install-note').hidden = false; });
-$('#btn-install').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#install-note').hidden = true; };
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; const n = $('#install-note'); if (n) n.hidden = false; });
 
 if ('launchQueue' in window) {
   window.launchQueue.setConsumer(async (params) => {
@@ -866,7 +1131,8 @@ window.orbitaBack = () => {
   if (!$('#modal').hidden) { $('#modal').hidden = true; return true; }
   if (ar.session) { ar.end(); return true; }
   if (sheet.classList.contains('open')) { selectTab(null); return true; }
-  if (app.dataset.screen !== 'home') { goHome(); return true; }
+  if (app.dataset.screen === 'viewer' || app.dataset.screen === 'pano') { showHub(state.hub); return true; }
+  if (app.dataset.screen !== 'home') { showHub('home'); return true; }
   return false;
 };
 
@@ -875,9 +1141,4 @@ if (!android && 'serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 receiveShared();
 
-// Версия сборки (в APK берётся из приложения).
-{
-  const v = android?.version?.();
-  const el = $('#app-version');
-  if (el) el.textContent = v ? `Версия ${v}` : 'Веб-версия';
-}
+showHub('home');
