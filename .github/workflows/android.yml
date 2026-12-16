@@ -1,0 +1,71 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main, master, claude/cool-fermi-2c1os0]
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      # Ключ подписи. Задайте секреты ANDROID_KEYSTORE_B64 и ANDROID_KEYSTORE_PASSWORD,
+      # чтобы обновления ставились поверх старой версии. Без них ключ создаётся заново.
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ORBITA_STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ORBITA_KEY_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Секрет ANDROID_KEYSTORE_B64 не задан — APK подписан временным ключом."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/release.jks" -alias orbita -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass orbita3d -keypass orbita3d -dname "CN=Orbita 3D"
+          fi
+          echo "ORBITA_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: gradle -p android assembleRelease -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }} --no-daemon
+
+      - name: Rename
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Orbita3D.apk
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Orbita3D-apk
+          path: dist/Orbita3D.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Орбита 3D 1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: dist/Orbita3D.apk
+          body: |
+            **Скачать:** файл `Orbita3D.apk` ниже, в разделе Assets.
+
+            Установка: откройте скачанный файл на телефоне и разрешите установку из этого источника.
+            Android 7.0 и новее. Всё бесплатно, без рекламы и лимитов.

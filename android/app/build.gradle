@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+def webRoot = rootProject.projectDir.parentFile
+def webOut = layout.buildDirectory.dir('generated/webassets')
+
+android {
+    namespace 'app.orbita3d'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.orbita3d'
+        minSdk 24
+        targetSdk 35
+        versionCode((project.findProperty('versionCode') ?: '1') as int)
+        versionName(project.findProperty('versionName') ?: '1.0')
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('ORBITA_KEYSTORE') ?: 'release.jks')
+            storePassword System.getenv('ORBITA_STORE_PASSWORD') ?: 'orbita3d'
+            keyAlias System.getenv('ORBITA_KEY_ALIAS') ?: 'orbita'
+            keyPassword System.getenv('ORBITA_KEY_PASSWORD') ?: 'orbita3d'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    sourceSets {
+        main { assets.srcDirs += webOut }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Веб-приложение из корня репозитория кладётся в assets/www.
+tasks.register('copyWeb', Copy) {
+    from(webRoot) {
+        include 'index.html', 'manifest.webmanifest', 'css/**', 'js/**', 'vendor/**', 'icons/**'
+        exclude '**/LICENSE*'
+    }
+    into webOut.map { it.dir('www') }
+}
+preBuild.dependsOn 'copyWeb'
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.core:core:1.13.1'
+}

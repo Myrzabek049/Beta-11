@@ -1,5 +1,11 @@
 # Орбита 3D
 
+## 📥 [Скачать APK для Android](https://github.com/Myrzabek049/Beta-11/releases/latest/download/Orbita3D.apk)
+
+Все версии: [Releases](https://github.com/Myrzabek049/Beta-11/releases).
+Установка: откройте скачанный `Orbita3D.apk` на телефоне → разрешите установку из этого источника → «Установить».
+Нужен Android 7.0 или новее.
+
 <p align="center"><img src="icons/icon-192.png" width="128" alt="Орбита 3D"></p>
 
 <p align="center">
@@ -49,7 +55,29 @@
 - **Мои файлы:** все открытые файлы сохраняются на устройстве, поиск, избранное, удаление, занятое место.
 - Открытие через «Поделиться» и «Открыть с помощью» после установки.
 
-## Запуск
+## Android-приложение (APK)
+
+Папка `android/` — оболочка на WebView: то же приложение, упакованное в APK, работает без интернета.
+APK собирает GitHub Actions (`.github/workflows/android.yml`) при каждом обновлении ветки и выкладывает в Releases.
+
+- Открывает файлы через «Открыть с помощью» и «Поделиться».
+- Экспорт сохраняется в «Загрузки / Орбита 3D».
+- AR в APK открывается через Google Scene Viewer (нужны «Сервисы Google Play для AR»). Голограммы и
+  AR-карточки работают в AR только в браузерной версии (Chrome).
+
+Чтобы новые версии ставились поверх старых, подписывайте их одним ключом:
+
+```bash
+keytool -genkeypair -keystore orbita.jks -alias orbita -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 orbita.jks   # вывод — в секрет ANDROID_KEYSTORE_B64
+```
+
+В Settings → Secrets and variables → Actions добавьте `ANDROID_KEYSTORE_B64` и `ANDROID_KEYSTORE_PASSWORD`
+(пароль хранилища и ключа должен совпадать). Ключ храните в надёжном месте и не добавляйте в репозиторий.
+
+Локальная сборка: `gradle -p android assembleRelease` (нужны JDK 17, Gradle 8.10+ и Android SDK 35).
+
+## Запуск в браузере
 
 Нужен любой статический веб-сервер:
 

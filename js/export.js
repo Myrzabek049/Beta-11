@@ -16,8 +16,23 @@ export function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-/** Поделиться через системное меню, иначе — скачать. */
+export function blobToBase64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1] || '');
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+/** Поделиться через системное меню, иначе — скачать. В APK файл сохраняется в «Загрузки/Орбита 3D». */
 export async function shareOrDownload(blob, name, title = 'Орбита 3D') {
+  const android = window.OrbitaAndroid;
+  if (android) {
+    const b64 = await blobToBase64(blob);
+    const type = blob.type || 'application/octet-stream';
+    return android.saveFile(name, type, b64) ? 'saved' : (android.shareFile(name, type, b64) ? 'shared' : 'failed');
+  }
   const file = new File([blob], name, { type: blob.type });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title }); return 'shared'; }

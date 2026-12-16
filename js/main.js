@@ -8,13 +8,16 @@ import { createHologram, createCard, HOLOGRAM_SAMPLES, sampleCanvas } from './ho
 import { ARSession, arCopyOfModel } from './ar.js';
 import * as lib from './library.js';
 import { SAMPLES, buildSample } from './samples.js';
-import { screenshot, recordTurntable, recordGif, exportModel, shareOrDownload, ASPECTS } from './export.js';
+import { screenshot, recordTurntable, recordGif, exportModel, shareOrDownload, blobToBase64, ASPECTS } from './export.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 
 const $ = (s) => document.querySelector(s);
 const app = $('#app');
 const viewer = new Viewer($('#canvas'));
 const pano = new PanoViewer(viewer);
 window.orbita = { viewer, THREE }; // для отладки в консоли
+
+const android = window.OrbitaAndroid || null;
 
 const state = {
   name: '',
@@ -479,7 +482,7 @@ async function onAct(act, btn) {
       busy(true, 'Сохраняю снимок…');
       try {
         const blob = await screenshot(viewer, sz === '3840' ? { longSide: 3840, transparent: !!state.shotAlpha && act === 'shot' } : { scale: +sz, transparent: !!state.shotAlpha && act === 'shot' });
-        await shareOrDownload(blob, `${fileBase()}.png`);
+        savedToast(await shareOrDownload(blob, `${fileBase()}.png`));
       } finally { busy(false); }
       break;
     }
@@ -491,7 +494,7 @@ async function onAct(act, btn) {
         const blob = act === 'video' ? await recordTurntable(viewer, opts) : await recordGif(viewer, { ...opts, transparent: !!state.shotAlpha });
         out.textContent = `Готово: ${lib.formatBytes(blob.size)}`;
         const e = act === 'gif' ? 'gif' : blob.type.includes('mp4') ? 'mp4' : 'webm';
-        await shareOrDownload(blob, `${fileBase()}-360.${e}`);
+        savedToast(await shareOrDownload(blob, `${fileBase()}-360.${e}`));
       } catch (e) { toast(e.message); out.textContent = ''; }
       finally { btn.disabled = false; viewer.resize(); }
       break;
@@ -499,12 +502,17 @@ async function onAct(act, btn) {
     case 'exp-glb': case 'exp-stl': case 'exp-obj': {
       const f = act.slice(4);
       busy(true, 'Экспортирую…');
-      try { const blob = await exportModel(viewer, f); await shareOrDownload(blob, `${fileBase()}.${f}`); }
+      try { const blob = await exportModel(viewer, f); savedToast(await shareOrDownload(blob, `${fileBase()}.${f}`)); }
       catch (e) { toast(`Ошибка экспорта: ${e.message}`); }
       finally { busy(false); }
       break;
     }
   }
+}
+
+function savedToast(r) {
+  if (r === 'saved') toast('Сохранено в «Загрузки / Орбита 3D»');
+  if (r === 'failed') toast('Не удалось сохранить файл');
 }
 
 const fileBase = () => (state.name || 'orbita').replace(/[\\/:*?"<>|]+/g, '_');
@@ -529,6 +537,7 @@ async function startAR() {
   }
   for (const it of state.arItems) catalog.push({ name: it.name, make: () => it.object.clone() });
   if (!catalog.length) { toast('Откройте модель или добавьте голограмму / карточку'); return; }
+  if (android && !(await ARSession.supported())) return startSceneViewer();
   try {
     openSheet(false);
     await ar.start(catalog);
@@ -538,6 +547,32 @@ async function startAR() {
       <p>${esc(e.message)}</p>
       <p class="note">Что проверить: телефон есть в списке устройств с поддержкой ARCore, установлены «Сервисы Google Play для AR», страница открыта в Chrome по адресу https://. В режиме просмотра все остальные функции работают и без AR.</p>`);
   }
+}
+
+// В APK встроенного WebXR нет — модель открывается в Google Scene Viewer (часть «Сервисов Google Play для AR»).
+async function startSceneViewer() {
+  if (!(state.kind === 'model' || state.kind === 'points') || !viewer.object) {
+    toast('В приложении для Android в AR открываются 3D-модели. Голограммы и карточки работают в AR в браузере Chrome.', 5000);
+    return;
+  }
+  if (!android.hasARCore()) {
+    modal(`<div class="modal-head"><h2>Нужны сервисы AR</h2><button class="icon-btn" data-close>✕</button></div>
+      <p>Установите «Сервисы Google Play для AR» (ARCore) из Google Play, если ваш телефон их поддерживает.</p>
+      <a class="btn primary wide" style="display:block;text-align:center;text-decoration:none" href="https://play.google.com/store/apps/details?id=com.google.ar.core">Открыть в Google Play</a>`);
+    return;
+  }
+  busy(true, 'Готовлю модель для AR…');
+  try {
+    const sizing = state.arSizing || 'fit';
+    const copy = arCopyOfModel(viewer, { sizing, unitToMeters: UNITS[state.unit].toMm / 1000 });
+    const clips = viewer.actions.map((a) => a.getClip());
+    const buf = await new GLTFExporter().parseAsync(copy, { binary: true, animations: clips });
+    const b64 = await blobToBase64(new Blob([buf]));
+    const r = android.openAR(state.name || 'Модель', b64, sizing !== 'real');
+    if (r === 'no-viewer') toast('Не найдено приложение для AR (Scene Viewer)', 4000);
+    else if (r !== 'ok') toast(`AR: ${r}`, 4000);
+  } catch (e) { toast(`AR: ${e.message}`); }
+  finally { busy(false); }
 }
 
 // ---------- Голограммы ----------
@@ -787,7 +822,29 @@ async function receiveShared() {
   } catch (e) { console.warn(e); }
 }
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+// Файлы, пришедшие в APK через «Открыть с помощью» или «Поделиться».
+window.orbitaIncoming = async () => {
+  if (!android) return;
+  const list = JSON.parse(android.takeIncoming() || '[]');
+  if (!list.length) return;
+  busy(true, 'Получаю файлы…');
+  try {
+    const files = await Promise.all(list.map(async (f) => new File([await (await fetch(f.url)).blob()], f.name)));
+    busy(false);
+    openFiles(files);
+  } catch (e) { busy(false); toast(`Не удалось открыть: ${e.message}`); }
+};
+
+// Кнопка «Назад» в APK: закрыть окно, панель, затем вернуться на главный экран.
+window.orbitaBack = () => {
+  if (!$('#modal').hidden) { $('#modal').hidden = true; return true; }
+  if (ar.session) { ar.end(); return true; }
+  if (sheet.classList.contains('open')) { selectTab(null); return true; }
+  if (app.dataset.screen !== 'home') { goHome(); return true; }
+  return false;
+};
+
+if (!android && 'serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
 }
 receiveShared();
