@@ -39,6 +39,14 @@ const UNITS = {
   in: { name: 'дюйм', factor: 25.4, toMm: 25.4 },
 };
 
+viewer.onLightChange = (l) => {
+  if (state.tab !== 'view') return;
+  const set = (k, v) => { const e = document.querySelector(`[data-out="${k}"]`); if (e) e.textContent = v; };
+  set('az', `${Math.round(l.azimuth)}°`); set('el', `${Math.round(l.elevation)}°`); set('pw', `${Math.round(l.power * 100)}%`);
+  const az = document.querySelector('[data-input="laz"]'); if (az && document.activeElement !== az) az.value = l.azimuth;
+  const el = document.querySelector('[data-input="lel"]'); if (el && document.activeElement !== el) el.value = l.elevation;
+};
+
 const measure = new MeasureTool(viewer, $('#labels'), (res, need) => {
   state.measureResult = res;
   state.measureNeed = need;
@@ -260,7 +268,15 @@ function tabView() {
       <label class="field">Размер точек<input type="range" min="0.2" max="6" step="0.1" value="${v.pointScale}" data-input="psize"></label>
       <label class="switch">Раскрасить по высоте <input type="checkbox" data-check="height" ${v.heightColors ? 'checked' : ''}></label>` : ''}
     <h3>Освещение</h3>
-    ${seg('light', [['studio', 'Студия'], ['daylight', 'День'], ['dramatic', 'Драма'], ['night', 'Ночь'], ['flat', 'Ровный']], v.lighting)}
+    ${seg('light', [['gridstudio', 'Студия с сеткой'], ['studio', 'Студия'], ['daylight', 'День'], ['dramatic', 'Драма'], ['night', 'Ночь'], ['flat', 'Ровный']], v.lighting)}
+    ${isPts ? '' : `<label class="switch">Сетка на полу <input type="checkbox" data-check="grid" ${v.grid.visible ? 'checked' : ''}></label>`}
+    ${v.lighting === 'flat' ? '' : `
+    <h3>Источник света</h3>
+    <label class="switch">Двигать свет пальцем <input type="checkbox" data-check="lightdrag" ${v.lightDrag ? 'checked' : ''}></label>
+    <label class="field">Направление: <span data-out="az">${Math.round(v.light.azimuth)}°</span><input type="range" min="0" max="360" step="1" value="${v.light.azimuth}" data-input="laz"></label>
+    <label class="field">Высота: <span data-out="el">${Math.round(v.light.elevation)}°</span><input type="range" min="3" max="89" step="1" value="${v.light.elevation}" data-input="lel"></label>
+    <label class="field">Яркость: <span data-out="pw">${Math.round(v.light.power * 100)}%</span><input type="range" min="0" max="3" step="0.05" value="${v.light.power}" data-input="lpw"></label>
+    <button class="btn" data-act="light-reset">Свет по умолчанию</button>`}
     <h3>Фон</h3>
     ${seg('bg', [['dark', 'Тёмный'], ['gradient', 'Градиент'], ['light', 'Светлый'], ['grey', 'Серый'], ['black', 'Чёрный'], ['env', 'Студия'], ['transparent', 'Прозрачный']], v.background)}
     <h3>Просмотр</h3>
@@ -435,6 +451,8 @@ function onSeg(key, v) {
 function onCheck(key, on) {
   switch (key) {
     case 'autorotate': viewer.autoRotate = on; break;
+    case 'grid': viewer.gridForced = on; viewer.setGrid(on); break;
+    case 'lightdrag': viewer.setLightDrag(on); if (on) hint('Ведите пальцем по экрану — свет двигается за ним'); break;
     case 'clip': viewer.setClip({ enabled: on }); renderTab(); break;
     case 'clipflip': viewer.setClip({ flip: on }); break;
     case 'height': viewer.setHeightColors(on); break;
@@ -449,6 +467,9 @@ function onInput(key, value, el) {
   const num = parseFloat(value);
   switch (key) {
     case 'psize': viewer.setPointScale(num); return;
+    case 'laz': viewer.setLight({ azimuth: num }); return;
+    case 'lel': viewer.setLight({ elevation: num }); return;
+    case 'lpw': viewer.setLight({ power: num }); return;
     case 'clip': viewer.setClip({ value: num }); return;
     case 'anim': viewer.playAnimation(+value); return;
     case 'speed': viewer.animSpeed = num; el.parentElement.querySelector('[data-out=speed]').textContent = `${num}×`; return;
@@ -470,6 +491,7 @@ function focusField(key) { const e = $(`[data-input="${key}"]`); if (e && e.type
 async function onAct(act, btn) {
   switch (act) {
     case 'reframe': viewer.stand.rotation.y = 0; viewer.frame(); break;
+    case 'light-reset': viewer.setLight({ azimuth: 25, elevation: 62, power: 1 }); renderTab(); break;
     case 'anim-toggle': viewer.pauseAnimations(viewer.mixer.timeScale !== 0); renderTab(); break;
     case 'mreset': measure.reset(); break;
     case 'library': showLibrary(); break;
@@ -785,6 +807,7 @@ document.querySelectorAll('[data-action]').forEach((b) => b.onclick = () => {
 });
 $('#btn-home').onclick = goHome;
 function goHome() {
+  viewer.setLightDrag(false);
   pano.close();
   measure.setEnabled(false);
   selectTab(null);

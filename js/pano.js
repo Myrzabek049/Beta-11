@@ -45,6 +45,8 @@ export class PanoViewer {
     v.stand.visible = false;
     v.ground.visible = false;
     v.helpers.visible = false;
+    v.setLightDrag(false);
+    v.grid.visible = false;
     v.scene.add(this.mesh);
     v.camera.position.set(0, 0, 0.01);
     v.controls.target.set(0, 0, 0);
@@ -115,6 +117,7 @@ export class PanoViewer {
     v.stand.visible = true;
     v.helpers.visible = true;
     v.ground.visible = !v.isPointCloud;
+    v.setGrid(v.lighting === 'gridstudio' || v.gridForced);
     v.display = 'normal';
     this.active = false;
   }

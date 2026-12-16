@@ -50,6 +50,21 @@ export class Viewer {
     this.ground.receiveShadow = true;
     this.scene.add(this.ground);
 
+    // Сетка пола: тонкие линии, которые плавно гаснут к краям.
+    this.grid = makeGridFloor();
+    this.grid.visible = false;
+    this.scene.add(this.grid);
+
+    // Направление основного света: азимут и высота в градусах, сила — множитель пресета.
+    this.light = { azimuth: 25, elevation: 62, power: 1, base: 1.6 };
+    this.radius = 1;
+    this.center = new THREE.Vector3();
+    this.lightGizmo = makeLightGizmo();
+    this.lightGizmo.visible = false;
+    this.scene.add(this.lightGizmo);
+    this.lightDrag = false;
+    this._bindLightDrag();
+
     this.stand = new THREE.Group(); // ось «вверх» и автоповорот
     this.root = new THREE.Group();  // само содержимое
     this.stand.add(this.root);
@@ -76,13 +91,13 @@ export class Viewer {
     this.object = null;
     this.size = new THREE.Vector3(1, 1, 1);
     this.background = 'dark';
-    this.lighting = 'studio';
+    this.lighting = 'gridstudio';
 
     this.anaglyph = new AnaglyphEffect(r);
     this.stereo = new StereoEffect(r);
 
     this.setBackground('dark');
-    this.setLighting('studio');
+    this.setLighting('gridstudio');
     this.resize();
     window.addEventListener('resize', () => this.resize());
     r.setAnimationLoop((t, frame) => this.tick(t, frame));
@@ -194,12 +209,15 @@ export class Viewer {
     const radius = Math.max(size.length() / 2, 1e-4);
     const vfov = THREE.MathUtils.degToRad(this.camera.fov);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
-    const dist = radius / Math.sin(Math.min(vfov, hfov) / 2) * 1.1;
+    // Вписываем габариты (а не описанную сферу) — модель занимает почти весь кадр.
+    const fitH = size.y / 2 / Math.tan(vfov / 2);
+    const fitW = Math.max(size.x, size.z) / 2 / Math.tan(hfov / 2);
+    const dist = Math.max(fitH, fitW) * 1.35 + Math.max(size.x, size.z) / 2;
     const center = this.box.getCenter(new THREE.Vector3());
     this.camera.near = radius / 100;
     this.camera.far = radius * 100;
     this.camera.updateProjectionMatrix();
-    this.camera.position.copy(center).add(new THREE.Vector3(0.6, 0.45, 1).normalize().multiplyScalar(dist));
+    this.camera.position.copy(center).add(new THREE.Vector3(0.35, 0.3, 1).normalize().multiplyScalar(dist));
     this.controls.target.copy(center);
     this.controls.minDistance = radius * 0.05;
     this.controls.maxDistance = radius * 20;
@@ -207,9 +225,14 @@ export class Viewer {
     this.ground.scale.setScalar(radius * 8);
     this.ground.position.y = 0;
     this.ground.visible = !this.isPointCloud;
+    this.setGrid(this.lighting === 'gridstudio' || this.gridForced);
     const s = this.sun;
-    s.position.set(radius * 2, radius * 4, radius * 2.5);
-    s.target.position.copy(center);
+    this.radius = radius;
+    this.center.copy(center);
+    this.grid.scale.setScalar(radius * 30);
+    this.grid.material.uniforms.cell.value = niceStep(radius / 2.5);
+    this.grid.material.uniforms.fade.value = radius * 5;
+    this.updateSun();
     const cam = s.shadow.camera;
     cam.left = cam.bottom = -radius * 2;
     cam.right = cam.top = radius * 2;
@@ -246,6 +269,7 @@ export class Viewer {
     if (kind === 'transparent') { this.scene.background = null; this.renderer.setClearColor(0x000000, 0); }
     else if (kind === 'env') { this.scene.background = this.envStudio; this.scene.backgroundBlurriness = 0.35; }
     else if (kind === 'gradient') { this.scene.background = gradientTexture(); }
+    else if (kind === 'studiograd') { this.scene.background = gradientTexture('#3a3b3f', '#17181b'); }
     else { this.scene.background = new THREE.Color(BACKGROUNDS[kind] ?? BACKGROUNDS.dark); }
     this.canvas.classList.toggle('checker', kind === 'transparent');
   }
@@ -264,6 +288,73 @@ export class Viewer {
     else if (preset === 'dramatic') { s.intensity = 5; s.color.set(0xffd9a8); this.hemi.intensity = 0.05; this.scene.environmentIntensity = 0.12; r.toneMappingExposure = 0.9; }
     else if (preset === 'flat') { s.visible = false; this.hemi.intensity = 2.2; this.hemi.color.set(0xffffff); this.hemi.groundColor.set(0x888888); this.scene.environment = null; }
     else if (preset === 'night') { s.intensity = 1.2; s.color.set(0x8fb4ff); this.hemi.intensity = 0.15; this.scene.environmentIntensity = 0.25; r.toneMappingExposure = 0.8; }
+    else if (preset === 'gridstudio') {
+      // Тёмная студия: мягкий ключевой свет, немного отражений, сетка на полу и мягкая тень.
+      s.intensity = 2.2; s.color.set(0xfff4e8);
+      this.hemi.color.set(0xf2f4f8); this.hemi.groundColor.set(0x3a3836); this.hemi.intensity = 0.9;
+      this.scene.environmentIntensity = 0.95;
+      r.toneMappingExposure = 1.15;
+    }
+    const grid = preset === 'gridstudio';
+    if (grid) this.setBackground('studiograd');
+    else if (this.background === 'studiograd') this.setBackground('dark');
+    this.setGrid(grid || this.gridForced);
+    this.ground.material.opacity = grid ? 0.42 : 0.28;
+    s.shadow.radius = grid ? 8 : 1;
+    s.shadow.blurSamples = grid ? 16 : 8;
+    this.light.base = s.intensity;
+    s.intensity = this.light.base * this.light.power;
+  }
+
+  setGrid(on) { this.grid.visible = !!on && !this.isPointCloud; }
+
+  /** Меняет направление и силу основного света. Углы в градусах. */
+  setLight({ azimuth, elevation, power } = {}) {
+    if (azimuth !== undefined) this.light.azimuth = ((azimuth % 360) + 360) % 360;
+    if (elevation !== undefined) this.light.elevation = THREE.MathUtils.clamp(elevation, 3, 89);
+    if (power !== undefined) this.light.power = power;
+    this.sun.intensity = this.light.base * this.light.power;
+    this.updateSun();
+    this.onLightChange?.(this.light);
+  }
+
+  updateSun() {
+    const { azimuth, elevation } = this.light;
+    const a = THREE.MathUtils.degToRad(azimuth), e = THREE.MathUtils.degToRad(elevation);
+    const d = this.radius * 3.2;
+    const dir = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
+    this.sun.position.copy(this.center).addScaledVector(dir, d);
+    this.sun.target.position.copy(this.center);
+    this.sun.target.updateMatrixWorld();
+    // Значок «солнца» на сцене: шар на луче, направленном в центр модели.
+    const g = this.lightGizmo;
+    g.position.copy(this.center).addScaledVector(dir, this.radius * 0.95);
+    g.scale.setScalar(this.radius * 0.07);
+    const line = g.userData.line;
+    line.geometry.setFromPoints([new THREE.Vector3(), dir.clone().multiplyScalar(-this.radius * 0.95 / g.scale.x)]);
+  }
+
+  /** Режим «двигать свет»: перетаскивание пальцем вращает свет, а не камеру. */
+  setLightDrag(on) {
+    this.lightDrag = on;
+    this.controls.enableRotate = !on;
+    this.lightGizmo.visible = on;
+  }
+
+  _bindLightDrag() {
+    let last = null;
+    const el = this.canvas;
+    el.addEventListener('pointerdown', (e) => { if (this.lightDrag && e.isPrimary) last = { x: e.clientX, y: e.clientY }; });
+    el.addEventListener('pointermove', (e) => {
+      if (!this.lightDrag || !last || !e.isPrimary) return;
+      const dx = e.clientX - last.x, dy = e.clientY - last.y;
+      last = { x: e.clientX, y: e.clientY };
+      // Азимут считается относительно камеры, чтобы свет шёл за пальцем.
+      this.setLight({ azimuth: this.light.azimuth - dx * 0.5, elevation: this.light.elevation + dy * 0.35 });
+    });
+    const end = () => { last = null; };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
   }
 
   // Режимы отображения: standard, clay, xray, wireframe, normals, points, textureless
@@ -401,7 +492,10 @@ export class Viewer {
     const oldBg = this.scene.background;
     const oldAspect = this.camera.aspect;
     const groundVis = this.ground.visible;
-    if (transparent) { this.scene.background = null; r.setClearColor(0, 0); this.ground.visible = false; }
+    const gridVis = this.grid.visible;
+    const gizmoVis = this.lightGizmo.visible;
+    this.lightGizmo.visible = false;
+    if (transparent) { this.scene.background = null; r.setClearColor(0, 0); this.ground.visible = false; this.grid.visible = false; }
     r.setPixelRatio(1);
     r.setSize(width, height, false);
     this.camera.clearViewOffset();
@@ -411,6 +505,8 @@ export class Viewer {
     const blob = await new Promise((res) => this.canvas.toBlob(res, type, 0.95));
     this.scene.background = oldBg;
     this.ground.visible = groundVis;
+    this.grid.visible = gridVis;
+    this.lightGizmo.visible = gizmoVis;
     r.setPixelRatio(oldRatio);
     r.setSize(oldSize.x, oldSize.y, false);
     this.camera.aspect = oldAspect;
@@ -425,22 +521,81 @@ export class Viewer {
   }
 }
 
+function niceStep(x) {
+  const p = Math.pow(10, Math.floor(Math.log10(x)));
+  const m = x / p;
+  return (m < 2 ? 1 : m < 5 ? 2 : 5) * p;
+}
+
+function makeGridFloor() {
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      cell: { value: 1 },
+      fade: { value: 10 },
+      color: { value: new THREE.Color(0xd8dce3) },
+    },
+    vertexShader: `
+      varying vec3 vWorld;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vWorld = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: `
+      uniform float cell; uniform float fade; uniform vec3 color;
+      varying vec3 vWorld;
+      float lines(vec2 p, float size) {
+        vec2 g = abs(fract(p / size - 0.5) - 0.5) / fwidth(p / size);
+        return 1.0 - min(min(g.x, g.y), 1.0);
+      }
+      void main() {
+        float minor = lines(vWorld.xz, cell) * 0.35;
+        float major = lines(vWorld.xz, cell * 5.0);
+        float a = max(minor, major);
+        float d = length(vWorld.xz);
+        a *= 1.0 - smoothstep(fade * 0.25, fade, d);
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(color, a * 0.55);
+      }`,
+  });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.0001;
+  m.renderOrder = -1;
+  return m;
+}
+
+function makeLightGizmo() {
+  const g = new THREE.Group();
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffd27a, depthTest: false }));
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(1.7, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0.25, depthTest: false }));
+  const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffb547, dashSize: 0.6, gapSize: 0.4, depthTest: false }));
+  sun.renderOrder = halo.renderOrder = line.renderOrder = 20;
+  g.add(halo, sun, line);
+  g.userData.line = line;
+  return g;
+}
+
 function hasMeshes(o) { let f = false; o.traverse((c) => { if (c.isMesh) f = true; }); return f; }
 function hasPoints(o) { let f = false; o.traverse((c) => { if (c.isPoints) f = true; }); return f; }
 
-let _grad;
-function gradientTexture() {
-  if (_grad) return _grad;
+const _grads = {};
+function gradientTexture(top = '#2f3a4b', bottom = '#0c0f14') {
+  const key = top + bottom;
+  if (_grads[key]) return _grads[key];
   const c = document.createElement('canvas');
   c.width = 4; c.height = 256;
   const g = c.getContext('2d');
   const gr = g.createLinearGradient(0, 0, 0, 256);
-  gr.addColorStop(0, '#2f3a4b');
-  gr.addColorStop(1, '#0c0f14');
+  gr.addColorStop(0, top);
+  gr.addColorStop(1, bottom);
   g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
-  _grad = new THREE.CanvasTexture(c);
-  _grad.colorSpace = THREE.SRGBColorSpace;
-  return _grad;
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _grads[key] = t;
+  return t;
 }
 
 export function disposeTree(obj) {

@@ -84,6 +84,9 @@ export class ARSession {
     v.stand.visible = false;
     v.helpers.visible = false;
     v.display = 'normal';
+    v.setLightDrag(false);
+    this.saved.grid = v.grid.visible;
+    v.grid.visible = false;
     v.scene.add(this.world, this.reticle);
     // Тень под объектами на реальном полу.
     v.ground.visible = true;
@@ -180,6 +183,7 @@ export class ARSession {
       v.stand.visible = s.stand;
       v.helpers.visible = s.helpers;
       v.display = s.display;
+      v.grid.visible = s.grid;
     }
     this.ui.overlay.hidden = true;
     this.session = null;
