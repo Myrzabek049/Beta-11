@@ -1,30 +1,24 @@
 # Орбита 3D
 
-## 📥 [Скачать APK для Android](https://github.com/Myrzabek049/Beta-11/releases/latest/download/Orbita3D.apk)
-
-Все версии: [Releases](https://github.com/Myrzabek049/Beta-11/releases).
-Установка: откройте скачанный `Orbita3D.apk` на телефоне → разрешите установку из этого источника → «Установить».
-Нужен Android 7.0 или новее.
-
 <p align="center"><img src="icons/icon-192.png" width="128" alt="Орбита 3D"></p>
 
+<h2 align="center"><a href="https://github.com/Myrzabek049/Beta-11/releases/latest/download/Orbita3D.apk">📥 Скачать APK для Android</a></h2>
+
 <p align="center">
-  <a href="https://myrzabek049.github.io/Beta-11/"><b>▶ Открыть и установить</b></a>
+  <a href="https://github.com/Myrzabek049/Beta-11/releases">Все версии</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Myrzabek049/Beta-11/releases/latest"><b>⬇ Скачать архив</b></a>
+  <a href="https://myrzabek049.github.io/Beta-11/">Открыть в браузере</a>
 </p>
 
 ## Как установить
 
-**На Android (рекомендуется)**
-1. Откройте в Chrome: **https://myrzabek049.github.io/Beta-11/**
-2. Меню ⋮ → **«Установить приложение»** (или «Добавить на главный экран»).
-3. Иконка «Орбита 3D» появится на рабочем столе. Приложение работает без интернета.
+**APK на Android (проще всего)**
+1. Нажмите **«Скачать APK для Android»** выше (или откройте [Releases](https://github.com/Myrzabek049/Beta-11/releases) → Assets → `Orbita3D.apk`).
+2. Откройте скачанный файл. Если телефон спросит — разрешите установку из этого источника.
+3. Нажмите «Установить». Нужен Android 7.0 или новее.
 
-**На iPhone:** откройте ссылку в Safari → «Поделиться» → «На экран „Домой“» (AR на iPhone недоступен).
-
-**На компьютере:** откройте ссылку в Chrome или Edge → значок установки в адресной строке.
-Или скачайте архив из [Releases](https://github.com/Myrzabek049/Beta-11/releases/latest) и запустите по инструкции в `ЗАПУСК.txt`.
+**Через браузер (Android, iPhone, компьютер):** откройте https://myrzabek049.github.io/Beta-11/ в Chrome
+→ меню ⋮ → «Установить приложение». На iPhone: Safari → «Поделиться» → «На экран „Домой“».
 
 Бесплатный просмотрщик 3D-моделей, 3D-сканов и фото 360° с дополненной реальностью.
 Без рекламы, подписок, водяных знаков и лимитов. Работает офлайн, файлы не покидают устройство.
