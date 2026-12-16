@@ -437,7 +437,7 @@ function bindTab(el) {
   el.querySelectorAll('[data-act]').forEach((b) => b.onclick = () => onAct(b.dataset.act, b));
   el.querySelectorAll('[data-del-ar]').forEach((b) => b.onclick = () => { state.arItems.splice(+b.dataset.delAr, 1); renderTab(); });
   if (state.tab === 'ar' && state.kind === 'hologram' && viewer.object?.material?.uniforms) holoControls(viewer.object);
-  if (state.tab === 'ar') ARSession.supported().then((ok) => { const n = $('#ar-support'); if (n) n.textContent = ok ? 'AR доступен на этом устройстве.' : 'AR недоступен здесь. Нужен Chrome на Android с ARCore и открытие по HTTPS.'; });
+  if (state.tab === 'ar') ARSession.supported().then((ok) => { const n = $('#ar-support'); if (n) n.textContent = ok ? (android ? 'AR работает прямо в приложении.' : 'AR доступен на этом устройстве.') : android ? 'Этот телефон не поддерживает ARCore — модель откроется во внешнем AR от Google, если он установлен.' : 'AR недоступен здесь. Нужен Chrome на Android с ARCore и открытие по HTTPS.'; });
 }
 
 function onSeg(key, v) {
@@ -552,7 +552,7 @@ const fileBase = () => (state.name || 'orbita').replace(/[\\/:*?"<>|]+/g, '_');
 const ar = new ARSession(viewer, {
   overlay: $('#ar-overlay'), status: $('#ar-status'), chooser: $('#ar-chooser'), place: $('#ar-place'),
   edit: $('#ar-edit'), scale: $('#ar-scale'), rot: $('#ar-rot'), move: $('#ar-move'), del: $('#ar-del'),
-  deselect: $('#ar-deselect'), exit: $('#ar-exit'),
+  deselect: $('#ar-deselect'), exit: $('#ar-exit'), photo: $('#ar-photo'), toast: (t) => toast(t, 3500),
 });
 
 async function startAR() {
@@ -574,6 +574,13 @@ async function startAR() {
     await ar.start(catalog);
   } catch (e) {
     $('#ar-overlay').hidden = true;
+    if (android) {
+      modal(`<div class="modal-head"><h2>${e.install ? 'Нужны сервисы AR' : 'AR не запустился'}</h2><button class="icon-btn" data-close>✕</button></div>
+        <p>${esc(e.message)}</p>
+        ${e.install ? '' : '<p class="note">Можно открыть модель во внешнем просмотрщике AR от Google.</p><button class="btn wide" data-act="ar-external">Открыть во внешнем AR</button>'}`);
+      $('#modal [data-act="ar-external"]')?.addEventListener('click', () => { $('#modal').hidden = true; startSceneViewer(); });
+      return;
+    }
     modal(`<div class="modal-head"><h2>AR недоступен</h2><button class="icon-btn" data-close>✕</button></div>
       <p>${esc(e.message)}</p>
       <p class="note">Что проверить: телефон есть в списке устройств с поддержкой ARCore, установлены «Сервисы Google Play для AR», страница открыта в Chrome по адресу https://. В режиме просмотра все остальные функции работают и без AR.</p>`);
@@ -851,7 +858,8 @@ async function renderLibrary() {
 
 async function renderARHub() {
   const supported = await ARSession.supported();
-  const status = android ? 'В приложении модели открываются в AR через «Сервисы Google Play для AR».'
+  const status = android ? (supported ? 'AR работает прямо в приложении: модели, голограммы и карточки ставятся в комнате, есть AR-фото.'
+    : 'Этот телефон не поддерживает ARCore — модели можно открыть во внешнем AR от Google, если он установлен.')
     : supported ? 'AR доступен на этом устройстве.' : 'Для AR в браузере нужен Chrome на Android с поддержкой ARCore.';
   return `
     <div class="hub-top"><h1>AR</h1></div>

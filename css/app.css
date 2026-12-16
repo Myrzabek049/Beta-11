@@ -238,11 +238,19 @@ table.fit td:last-child { text-align: right; }
   padding: 12px 12px calc(16px + var(--safe-b)); color: #fff; }
 .ar-overlay > * { pointer-events: auto; }
 .ar-top { display: flex; gap: 10px; align-items: center; }
-.ar-status { background: rgba(0,0,0,.55); padding: 6px 12px; border-radius: 10px; font-size: 13px; }
+.ar-photo { margin-left: auto; flex: none; }
+.ar-status { flex: 1 1 auto; min-width: 0; background: rgba(0,0,0,.55); padding: 6px 12px; border-radius: 10px; font-size: 13px; }
 .pill { border: 0; background: rgba(0,0,0,.6); color: #fff; padding: 9px 14px; border-radius: 999px; }
 .ar-bottom { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 .ar-chooser { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
 .ar-chooser button { flex: none; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.55); color: #fff; border-radius: 12px; padding: 8px 12px; }
 .ar-chooser button.on { border-color: #ffb547; color: #ffb547; }
 .ar-edit { background: rgba(0,0,0,.6); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.ar-place:disabled { opacity: .45; }
+.ar-flash { position: fixed; inset: 0; background: #fff; z-index: 60; pointer-events: none; animation: arflash .4s ease-out forwards; }
+@keyframes arflash { from { opacity: .8; } to { opacity: 0; } }
+/* Собственный AR в APK: страница прозрачная, под ней — изображение с камеры. */
+html.native-ar, html.native-ar body, html.native-ar #app, html.native-ar .stage { background: transparent !important; }
+html.native-ar .hub, html.native-ar .vui, html.native-ar .navwrap, html.native-ar .sheet, html.native-ar #sheet, html.native-ar .labels { display: none !important; }
+html.native-ar .stage { visibility: visible !important; }
 .ar-place { align-self: center; border: 0; background: #ffb547; color: #1b1305; font-weight: 700; padding: 14px 34px; border-radius: 999px; font-size: 16px; }

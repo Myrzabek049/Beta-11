@@ -8,7 +8,9 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
+import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -60,6 +62,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private final List<File> incoming = new ArrayList<>();
     private boolean pageReady = false;
+    private ArController ar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,6 +72,25 @@ public class MainActivity extends Activity {
         // выреза камеры и полоски жестов, чтобы интерфейс не залезал под них.
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0E1116);
+        // Слой камеры для собственного AR лежит под WebView и включается только во время AR.
+        GLSurfaceView arView = new GLSurfaceView(this);
+        root.addView(arView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        ar = new ArController(this, arView, new ArController.Listener() {
+            @Override
+            public void onArStatus(String state, String message) {
+                if ("running".equals(state)) {
+                    web.setBackgroundColor(Color.TRANSPARENT);
+                } else if (!"permission".equals(state)) {
+                    web.setBackgroundColor(0xFF0E1116);
+                }
+                callJs("window.orbitaARStatus && window.orbitaARStatus(" + JSONObject.quote(state) + "," + JSONObject.quote(message) + ")");
+            }
+
+            @Override
+            public void onPhotoSaved(boolean ok) {
+                callJs("window.orbitaARPhoto && window.orbitaARPhoto(" + ok + ")");
+            }
+        });
         root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
             Insets b = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
@@ -151,6 +173,36 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "OrbitaAndroid");
         handleIntent(getIntent());
         web.loadUrl(START_URL);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (ar != null) ar.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (ar != null) ar.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (ar != null) ar.onDestroy();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ArController.REQ_CAMERA && ar != null) {
+            ar.onCameraPermission(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+        }
+    }
+
+    private void callJs(String code) {
+        runOnUiThread(() -> { if (web != null) web.evaluateJavascript(code, null); });
     }
 
     @Override
@@ -386,6 +438,24 @@ public class MainActivity extends Activity {
                 return "error: " + e.getMessage();
             }
         }
+
+        /** Собственный AR внутри приложения (ARCore). */
+        @JavascriptInterface
+        public boolean arSupported() { return ar != null && ar.isSupported(); }
+
+        @JavascriptInterface
+        public void arStart() { ar.start(); }
+
+        @JavascriptInterface
+        public void arStop() { ar.stop(); }
+
+        /** Матрицы камеры и точка на поверхности для текущего кадра (JSON). */
+        @JavascriptInterface
+        public String arState() { return ar.stateJson(); }
+
+        /** AR-фото: overlay — PNG-слой с моделями из WebView (base64). */
+        @JavascriptInterface
+        public void arPhoto(String overlayBase64) { ar.requestPhoto(overlayBase64); }
 
         @JavascriptInterface
         public String version() {

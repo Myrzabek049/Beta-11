@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 /**
- * Дополненная реальность через WebXR (Chrome на Android с ARCore).
+ * Дополненная реальность. Два способа работы:
+ *  - в приложении для Android — собственный AR «Орбиты»: ARCore показывает камеру и ищет поверхности,
+ *    а модели рисует этот же three.js поверх изображения (мост OrbitaAndroid.ar*);
+ *  - в браузере — WebXR (Chrome на Android с ARCore).
  * Ставит любое количество объектов на найденные поверхности.
  */
+const android = window.OrbitaAndroid;
 export class ARSession {
   constructor(viewer, ui) {
     this.v = viewer;
@@ -19,10 +23,18 @@ export class ARSession {
     this.reticle.visible = false;
     this.ray = new THREE.Raycaster();
     this._tick = (dt, frame) => this.update(frame);
+    this._nativeTick = () => this.updateNative();
+    this.native = false;
     this.bindUI();
   }
 
+  /** Есть ли собственный AR (в APK с ARCore). */
+  static nativeSupported() {
+    try { return !!android?.arSupported && android.arSupported(); } catch { return false; }
+  }
+
   static async supported() {
+    if (ARSession.nativeSupported()) return true;
     try { return !!navigator.xr && await navigator.xr.isSessionSupported('immersive-ar'); } catch { return false; }
   }
 
@@ -49,6 +61,19 @@ export class ARSession {
       this.selected.scale.setScalar(s);
     };
     u.rot.oninput = () => { if (this.selected) this.selected.rotation.y = THREE.MathUtils.degToRad(+u.rot.value); };
+    if (u.photo) u.photo.onclick = () => this.photo();
+    // В собственном AR касание экрана: выбрать объект под пальцем или поставить новый.
+    const c = this.v.canvas;
+    let down = null;
+    c.addEventListener('pointerdown', (e) => { if (this.native) down = { x: e.clientX, y: e.clientY }; });
+    c.addEventListener('pointerup', (e) => {
+      if (!this.native || !down) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      down = null;
+      if (moved > 12) return;
+      const rect = c.getBoundingClientRect();
+      this.onSelect(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
+    });
   }
 
   renderChooser() {
@@ -64,6 +89,7 @@ export class ARSession {
   }
 
   async start(catalog) {
+    if (ARSession.nativeSupported()) return this.startNative(catalog);
     if (!(await ARSession.supported())) {
       throw new Error('На этом устройстве или в этом браузере нет WebXR AR. Нужен Chrome на Android с «Сервисами Google Play для AR» и открытие сайта по HTTPS.');
     }
@@ -78,20 +104,9 @@ export class ARSession {
       domOverlay: { root: u.overlay },
     });
     this.session = session;
+    if (u.photo) u.photo.hidden = true;
+    this.prepareScene();
     const v = this.v;
-    this.saved = { bg: v.scene.background, stand: v.stand.visible, ground: v.ground.visible, helpers: v.helpers.visible, display: v.display };
-    v.scene.background = null;
-    v.stand.visible = false;
-    v.helpers.visible = false;
-    v.display = 'normal';
-    v.setLightDrag(false);
-    this.saved.grid = v.grid.visible;
-    v.grid.visible = false;
-    v.scene.add(this.world, this.reticle);
-    // Тень под объектами на реальном полу.
-    v.ground.visible = true;
-    v.ground.scale.setScalar(20);
-    v.ground.position.y = -1000;
     v.renderer.xr.setReferenceSpaceType('local');
     await v.renderer.xr.setSession(session);
     this.viewerSpace = await session.requestReferenceSpace('viewer');
@@ -100,6 +115,119 @@ export class ARSession {
     session.addEventListener('end', () => this.cleanup());
     v.frameCallbacks.add(this._tick);
     this.status();
+  }
+
+  /** Прячет всё лишнее сцены и добавляет мир AR. */
+  prepareScene() {
+    const v = this.v;
+    const r = v.renderer;
+    this.saved = {
+      bg: v.scene.background, stand: v.stand.visible, ground: v.ground.visible, helpers: v.helpers.visible, display: v.display,
+      grid: v.grid.visible, groundPos: v.ground.position.clone(), groundScale: v.ground.scale.clone(),
+      clear: r.getClearColor(new THREE.Color()), clearAlpha: r.getClearAlpha(),
+    };
+    v.scene.background = null;
+    r.setClearColor(0x000000, 0);
+    v.stand.visible = false;
+    v.helpers.visible = false;
+    v.display = 'normal';
+    v.setLightDrag(false);
+    v.grid.visible = false;
+    v.scene.add(this.world, this.reticle);
+    // Тень под объектами на реальном полу.
+    v.ground.visible = true;
+    v.ground.scale.setScalar(20);
+    v.ground.position.y = -1000;
+  }
+
+  // ---------- Собственный AR (APK) ----------
+
+  async startNative(catalog) {
+    this.catalog = catalog;
+    this.current = 0;
+    const u = this.ui;
+    const v = this.v;
+    this.renderChooser();
+    this.ui.status.textContent = 'Запускаю камеру…';
+    await new Promise((resolve, reject) => {
+      window.orbitaARStatus = (state, message) => {
+        if (state === 'running') resolve();
+        else if (state === 'permission') this.ui.status.textContent = message;
+        else if (state === 'install') reject(Object.assign(new Error(message), { install: true }));
+        else if (state === 'unsupported' || state === 'error') reject(new Error(message));
+      };
+      android.arStart();
+    });
+    window.orbitaARStatus = (state, message) => {
+      if (state === 'error' && this.native) { this.ui.status.textContent = message; }
+    };
+    window.orbitaARPhoto = (ok) => this.ui.toast?.(ok ? 'Фото сохранено в «Галерея → Орбита 3D»' : 'Не удалось сохранить фото');
+    this.native = true;
+    this.session = 'native';
+    document.documentElement.classList.add('native-ar');
+    u.overlay.hidden = false;
+    if (u.photo) u.photo.hidden = false;
+    this.prepareScene();
+    const cam = v.camera;
+    this.savedCam = { pos: cam.position.clone(), quat: cam.quaternion.clone(), near: cam.near, far: cam.far, controls: v.controls.enabled };
+    v.externalCamera = true;
+    v.controls.enabled = false;
+    cam.matrixAutoUpdate = false;
+    cam.clearViewOffset();
+    v.lockSize = false;
+    v.resize();
+    v.frameCallbacks.add(this._nativeTick);
+    this.status();
+  }
+
+  updateNative() {
+    let st;
+    try { st = JSON.parse(android.arState()); } catch { return; }
+    const v = this.v;
+    const cam = v.camera;
+    for (const it of this.items) it.userData.animate?.();
+    if (!st.tracking) {
+      this.reticle.visible = false;
+      this.ui.place.disabled = true;
+      this.trackingLost = true;
+      this.ui.status.textContent = st.reason || 'Медленно поводите телефоном по сторонам';
+      // Пока трекинга нет, объекты не рисуем, чтобы они не «висели» в случайном месте.
+      this.world.visible = false;
+      return;
+    }
+    this.world.visible = true;
+    cam.matrix.fromArray(st.view).invert();
+    cam.matrix.decompose(cam.position, cam.quaternion, cam.scale);
+    cam.updateMatrixWorld(true);
+    cam.projectionMatrix.fromArray(st.proj);
+    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+    if (st.hit) {
+      this.reticle.visible = true;
+      this.reticle.matrix.fromArray(st.hit);
+      if (!this.items.length) v.ground.position.setFromMatrixPosition(this.reticle.matrix);
+    } else this.reticle.visible = false;
+    this.ui.place.disabled = !this.reticle.visible;
+    if (this.trackingLost || this.lastPlanes !== !!st.planes) {
+      this.trackingLost = false;
+      this.lastPlanes = !!st.planes;
+      this.status(st.planes);
+    }
+  }
+
+  /** Фото: кадр камеры + модели. Слой с моделями берём с холста, камеру добавляет Android. */
+  photo() {
+    if (!this.native) return;
+    const v = this.v;
+    const vis = this.reticle.visible;
+    this.reticle.visible = false;
+    v.renderer.render(v.scene, v.camera);
+    const data = v.canvas.toDataURL('image/png');
+    this.reticle.visible = vis;
+    android.arPhoto(data.slice(data.indexOf(',') + 1));
+    const f = document.createElement('div');
+    f.className = 'ar-flash';
+    document.body.appendChild(f);
+    setTimeout(() => f.remove(), 400);
   }
 
   update(frame) {
@@ -116,10 +244,10 @@ export class ARSession {
     this.ui.place.disabled = !this.reticle.visible;
   }
 
-  onSelect() {
+  onSelect(ndc = new THREE.Vector2(0, 0)) {
     // Касание экрана: сначала пробуем выбрать уже поставленный объект.
-    const cam = this.v.renderer.xr.getCamera();
-    this.ray.setFromCamera(new THREE.Vector2(0, 0), cam);
+    const cam = this.native ? this.v.camera : this.v.renderer.xr.getCamera();
+    this.ray.setFromCamera(ndc, cam);
     const hit = this.ray.intersectObjects(this.items, true)[0];
     if (hit) {
       let o = hit.object;
@@ -138,7 +266,7 @@ export class ARSession {
     holder.add(obj);
     holder.position.setFromMatrixPosition(this.reticle.matrix);
     // Поворачиваем лицом к камере.
-    const cam = this.v.renderer.xr.getCamera();
+    const cam = this.native ? this.v.camera : this.v.renderer.xr.getCamera();
     const camPos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
     holder.rotation.y = Math.atan2(camPos.x - holder.position.x, camPos.z - holder.position.z);
     holder.userData.baseScale = 1;
@@ -161,16 +289,36 @@ export class ARSession {
     }
   }
 
-  status() {
+  status(planes = true) {
     const n = this.items.length;
-    this.ui.status.textContent = n ? `Объектов на сцене: ${n}. Коснитесь объекта, чтобы изменить его.` : 'Наведите камеру на пол или стол, затем нажмите «Поставить»';
+    this.ui.status.textContent = n ? `Объектов на сцене: ${n}. Коснитесь объекта, чтобы изменить его.`
+      : planes ? 'Наведите кружок на пол или стол и нажмите «Поставить»' : 'Медленно поводите телефоном, чтобы найти пол или стол';
   }
 
-  end() { this.session?.end(); }
+  end() {
+    if (this.native) {
+      try { android.arStop(); } catch { /* ignore */ }
+      this.cleanup();
+      return;
+    }
+    this.session?.end();
+  }
 
   cleanup() {
     const v = this.v;
     v.frameCallbacks.delete(this._tick);
+    v.frameCallbacks.delete(this._nativeTick);
+    if (this.native) {
+      this.native = false;
+      document.documentElement.classList.remove('native-ar');
+      const cam = v.camera;
+      const sc = this.savedCam;
+      cam.matrixAutoUpdate = true;
+      cam.scale.set(1, 1, 1);
+      if (sc) { cam.position.copy(sc.pos); cam.quaternion.copy(sc.quat); v.controls.enabled = sc.controls; }
+      v.externalCamera = false;
+      this.world.visible = true;
+    }
     this.hitSource?.cancel?.();
     this.hitSource = null;
     v.scene.remove(this.world, this.reticle);
@@ -184,6 +332,11 @@ export class ARSession {
       v.helpers.visible = s.helpers;
       v.display = s.display;
       v.grid.visible = s.grid;
+      v.ground.visible = s.ground;
+      v.ground.position.copy(s.groundPos);
+      v.ground.scale.copy(s.groundScale);
+      v.renderer.setClearColor(s.clear, s.clearAlpha);
+      this.saved = null;
     }
     this.ui.overlay.hidden = true;
     this.session = null;

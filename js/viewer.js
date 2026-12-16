@@ -110,6 +110,8 @@ export class Viewer {
     this.renderer.setSize(w, h, false);
     this.anaglyph.setSize(w, h);
     this.stereo.setSize(w, h);
+    // В собственном AR матрицы камеры задаёт ARCore.
+    if (this.externalCamera) return;
     this.camera.aspect = w / h;
     this.applyInset(w, h);
   }
@@ -130,12 +132,12 @@ export class Viewer {
     if (this.mixer) this.mixer.update(dt * this.animSpeed);
     if (this.autoRotate && !this.renderer.xr.isPresenting) this.stand.rotation.y += dt * 0.5;
     for (const cb of this.frameCallbacks) cb(dt, frame, t);
-    if (!this.renderer.xr.isPresenting) this.controls.update();
+    if (!this.renderer.xr.isPresenting && !this.externalCamera) this.controls.update();
     this.render();
   }
 
   render(camera = this.camera) {
-    if (this.renderer.xr.isPresenting) { this.renderer.render(this.scene, camera); return; }
+    if (this.renderer.xr.isPresenting || this.externalCamera) { this.renderer.render(this.scene, camera); return; }
     if (this.display === 'anaglyph') this.anaglyph.render(this.scene, camera);
     else if (this.display === 'stereo') this.stereo.render(this.scene, camera);
     else this.renderer.render(this.scene, camera);
