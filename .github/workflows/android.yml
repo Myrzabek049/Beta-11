@@ -24,21 +24,23 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      # Ключ подписи. Задайте секреты ANDROID_KEYSTORE_B64 и ANDROID_KEYSTORE_PASSWORD,
-      # чтобы обновления ставились поверх старой версии. Без них ключ создаётся заново.
+      # Постоянный ключ подписи хранится в репозитории в зашифрованном виде
+      # (android/signing/orbita-release.jks.enc). Пароль — в секрете ANDROID_KEYSTORE_PASSWORD.
+      # Один ключ для всех версий — поэтому обновления ставятся поверх старой.
       - name: Signing key
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_PASSWORD" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 \
+              -in android/signing/orbita-release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass env:KEYSTORE_PASSWORD
+            echo "::add-mask::$KEYSTORE_PASSWORD"
             echo "ORBITA_STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "ORBITA_KEY_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           else
-            echo "::warning::Секрет ANDROID_KEYSTORE_B64 не задан — APK подписан временным ключом."
+            echo "::warning::Секрет ANDROID_KEYSTORE_PASSWORD не задан — APK подписан временным ключом и не встанет поверх старой версии."
             keytool -genkeypair -keystore "$RUNNER_TEMP/release.jks" -alias orbita -keyalg RSA -keysize 2048 \
-              -validity 10000 -storepass orbita3d -keypass orbita3d -dname "CN=Orbita 3D"
+              -validity 10000 -storepass orbita3d -keypass orbita3d -dname "CN=Orbita 3D (temporary)"
           fi
           echo "ORBITA_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 

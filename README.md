@@ -59,15 +59,10 @@ APK собирает GitHub Actions (`.github/workflows/android.yml`) при к�
 - AR в APK открывается через Google Scene Viewer (нужны «Сервисы Google Play для AR»). Голограммы и
   AR-карточки работают в AR только в браузерной версии (Chrome).
 
-Чтобы новые версии ставились поверх старых, подписывайте их одним ключом:
-
-```bash
-keytool -genkeypair -keystore orbita.jks -alias orbita -keyalg RSA -keysize 2048 -validity 10000
-base64 -w0 orbita.jks   # вывод — в секрет ANDROID_KEYSTORE_B64
-```
-
-В Settings → Secrets and variables → Actions добавьте `ANDROID_KEYSTORE_B64` и `ANDROID_KEYSTORE_PASSWORD`
-(пароль хранилища и ключа должен совпадать). Ключ храните в надёжном месте и не добавляйте в репозиторий.
+**Подпись.** Постоянный ключ лежит в `android/signing/orbita-release.jks.enc` (зашифрован AES-256).
+Пароль от него хранится в секрете репозитория `ANDROID_KEYSTORE_PASSWORD`
+(Settings → Secrets and variables → Actions). С ним все версии подписаны одним ключом
+и ставятся поверх друг друга. Пароль не публикуйте и не теряйте: без него выпустить обновление нельзя.
 
 Локальная сборка: `gradle -p android assembleRelease` (нужны JDK 17, Gradle 8.10+ и Android SDK 35).
 
