@@ -15,7 +15,7 @@ import { SPLATLoader } from 'three/addons/loaders/SPLATLoader.js';
 import { SPZLoader } from 'three/addons/loaders/SPZLoader.js';
 import { GaussianSplatPLYLoader } from 'three/addons/loaders/GaussianSplatPLYLoader.js';
 
-export const MODEL_EXT = ['glb', 'gltf', 'fbx', 'obj', 'stl', 'dae', '3mf', 'ply'];
+export const MODEL_EXT = ['glb', 'gltf', 'vrm', 'fbx', 'obj', 'stl', 'dae', '3mf', 'ply'];
 export const CLOUD_EXT = ['pcd', 'las', 'xyz', 'pts', 'txt', 'splat', 'spz'];
 export const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp'];
 export const VIDEO_EXT = ['mp4', 'webm', 'mov', 'm4v'];
@@ -67,8 +67,12 @@ export async function loadModel(files, renderer) {
 async function loadByExt(e, file, url, files, manager, renderer) {
   switch (e) {
     case 'glb':
-    case 'gltf': {
+    case 'gltf':
+    case 'vrm': {
       const loader = new GLTFLoader(manager);
+      // VRM (персонажи из VRoid и т. п.): материалы MToon, «живые» волосы и одежда.
+      const vrmLib = e === 'vrm' ? await import('@pixiv/three-vrm') : null;
+      if (vrmLib) loader.register((parser) => new vrmLib.VRMLoaderPlugin(parser));
       const draco = new DRACOLoader(manager);
       draco.setDecoderPath(new URL('../vendor/three/addons/libs/draco/gltf/', import.meta.url).href);
       loader.setDRACOLoader(draco);
@@ -79,6 +83,12 @@ async function loadByExt(e, file, url, files, manager, renderer) {
       loader.setMeshoptDecoder(MeshoptDecoder);
       const gltf = await loader.loadAsync(url);
       draco.dispose();
+      const vrm = gltf.userData.vrm;
+      if (vrm) {
+        vrmLib.VRMUtils.rotateVRM0(vrm);
+        vrm.scene.traverse((o) => { o.frustumCulled = false; });
+        return { object: vrm.scene, animations: gltf.animations || [], kind: 'model', upAxis: 'y', update: (dt) => vrm.update(dt) };
+      }
       return { object: gltf.scene, animations: gltf.animations || [], kind: 'model', upAxis: 'y' };
     }
     case 'obj': {

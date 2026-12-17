@@ -130,6 +130,7 @@ export class Viewer {
     this.timer.update(t);
     const dt = Math.min(this.timer.getDelta(), 0.1);
     if (this.mixer) this.mixer.update(dt * this.animSpeed);
+    this.modelUpdate?.(dt);
     if (this.autoRotate && !this.renderer.xr.isPresenting) this.stand.rotation.y += dt * 0.5;
     for (const cb of this.frameCallbacks) cb(dt, frame, t);
     if (!this.renderer.xr.isPresenting && !this.externalCamera) this.controls.update();
@@ -155,6 +156,7 @@ export class Viewer {
     }
     this.helpers.clear();
     this.object = null;
+    this.modelUpdate = null;
     this.mode = 'standard';
     this.heightColors = false;
     this.stand.rotation.set(0, 0, 0);
@@ -370,9 +372,10 @@ export class Viewer {
     const normals = new THREE.MeshNormalMaterial();
     for (const [o, orig] of this.origMaterials) {
       if (!o.isMesh) continue;
-      o.visible = true;
       const list = Array.isArray(orig) ? orig : [orig];
       const pick = (m) => {
+        // Часть, скрытая в редакторе, остаётся скрытой в любом режиме.
+        if (m.visible === false) return m;
         switch (mode) {
           case 'clay': return clay;
           case 'xray': return xray;

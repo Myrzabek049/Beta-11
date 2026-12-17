@@ -4,6 +4,7 @@ self.PRECACHE = [
  "./manifest.webmanifest",
  "./css/app.css",
  "./js/ar.js",
+ "./js/editor.js",
  "./js/export.js",
  "./js/hologram.js",
  "./js/library.js",
@@ -63,5 +64,6 @@ self.PRECACHE = [
  "./vendor/three/addons/utils/SkeletonUtils.js",
  "./vendor/three/addons/utils/WorkerPool.js",
  "./vendor/three/build/three.core.js",
- "./vendor/three/build/three.module.js"
+ "./vendor/three/build/three.module.js",
+ "./vendor/three-vrm/three-vrm.module.js"
 ];

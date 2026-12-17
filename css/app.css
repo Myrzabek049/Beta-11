@@ -254,3 +254,27 @@ html.native-ar, html.native-ar body, html.native-ar #app, html.native-ar .stage 
 html.native-ar .hub, html.native-ar .vui, html.native-ar .navwrap, html.native-ar .sheet, html.native-ar #sheet, html.native-ar .labels { display: none !important; }
 html.native-ar .stage { visibility: visible !important; }
 .ar-place { align-self: center; border: 0; background: #ffb547; color: #1b1305; font-weight: 700; padding: 14px 34px; border-radius: 999px; font-size: 16px; }
+
+/* ---------- Редактор частей ---------- */
+.part-card { background: var(--card, rgba(127,127,127,.08)); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.part-card-head { display: flex; align-items: center; gap: 8px; }
+.part-card-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+label.field.color-field { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.color-field input[type=color] { width: 48px; height: 32px; border: 0; padding: 0; background: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: none; color: var(--text); font: inherit; }
+.set-chip button { border: 0; background: none; color: inherit; padding: 7px 12px; font: inherit; }
+.set-chip .x { padding: 7px 10px 7px 2px; color: var(--muted); }
+.set-chip.add { padding: 7px 12px; color: var(--accent); border-style: dashed; }
+.parts-head { display: flex; align-items: center; gap: 6px; }
+.parts-head h3 { flex: 1; }
+.btn.sm { padding: 6px 10px; font-size: 12px; }
+.parts-list { display: flex; flex-direction: column; gap: 2px; }
+.part-row { display: flex; align-items: center; gap: 4px; padding-left: calc(var(--d) * 14px); border-radius: 10px; }
+.part-row.on { background: var(--accent-soft); }
+.part-row.off .pname { opacity: .45; }
+.part-row .eye { flex: none; width: 36px; height: 36px; border: 0; background: none; color: var(--text); display: grid; place-items: center; border-radius: 10px; }
+.part-row .eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.part-row.off .eye { color: var(--muted); }
+.part-row .pname { flex: 1; min-width: 0; text-align: left; border: 0; background: none; color: var(--text); font: inherit; padding: 9px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part-row.on .pname { color: var(--accent); font-weight: 600; }

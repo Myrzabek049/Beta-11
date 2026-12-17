@@ -10,11 +10,13 @@ import * as lib from './library.js';
 import { SAMPLES, buildSample } from './samples.js';
 import { screenshot, recordTurntable, recordGif, exportModel, shareOrDownload, blobToBase64, ASPECTS } from './export.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { PartsEditor } from './editor.js';
 
 const $ = (s) => document.querySelector(s);
 const app = $('#app');
 const viewer = new Viewer($('#canvas'));
 const pano = new PanoViewer(viewer);
+const editor = new PartsEditor(viewer);
 window.orbita = { viewer, THREE }; // для отладки в консоли
 
 const android = window.OrbitaAndroid || null;
@@ -161,7 +163,9 @@ async function openPano(source, name, video = false, files = null) {
 function showModel(res, name) {
   pano.close();
   measure.setEnabled(false);
+  editor.detach();
   viewer.setObject(res.object, { animations: res.animations, upAxis: res.upAxis });
+  viewer.modelUpdate = res.update || null;
   viewer.modelScale = 1;
   viewer.autoRotate = localStorage.getItem('orbita-spin') === '1';
   applyGridPref();
@@ -176,6 +180,10 @@ function showModel(res, name) {
   selectTab(null);
   setLightButton();
   if (res.note) toast(res.note, 4500);
+  if (state.openToEdit) {
+    state.openToEdit = false;
+    if (res.kind === 'model') setTimeout(() => selectTab('parts'), 0);
+  }
 }
 
 function updateHud() {
@@ -213,6 +221,12 @@ canvas.addEventListener('pointerup', (e) => {
   downAt = null;
   if (moved > 8) return;
   const now = performance.now();
+  if (state.tab === 'parts' && editor.object) {
+    const p = editor.pick(e.clientX, e.clientY);
+    if (p) { state.partSel = p.key; editor.select(p); renderTab(); scrollToPart(p.key); }
+    lastTap = now;
+    return;
+  }
   if (measure.enabled) {
     const p = measure.pick(e.clientX, e.clientY);
     if (p) measure.add(p);
@@ -227,7 +241,7 @@ canvas.addEventListener('pointerup', (e) => {
 
 // ---------- Вкладки и нижняя панель ----------
 const sheet = $('#sheet');
-const SHEET_TITLES = { view: 'Внешний вид', measure: 'Размеры', print: '3D-печать', ar: 'Дополненная реальность', export: 'Экспорт', pano: 'Панорама 360°' };
+const SHEET_TITLES = { parts: 'Части модели', view: 'Внешний вид', measure: 'Размеры', print: '3D-печать', ar: 'Дополненная реальность', export: 'Экспорт', pano: 'Панорама 360°' };
 $('#sheet-grip').onclick = () => selectTab(null);
 $('#sheet-close').onclick = () => selectTab(null);
 document.querySelectorAll('[data-tool]').forEach((b) => b.onclick = () => selectTab(state.tab === b.dataset.tool && sheet.classList.contains('open') ? null : b.dataset.tool));
@@ -242,6 +256,7 @@ function openSheet(on) {
 }
 function selectTab(tab) {
   if (state.tab === 'measure' && tab !== 'measure') measure.setEnabled(false);
+  if (state.tab === 'parts' && tab !== 'parts') editor.select(null);
   state.tab = tab;
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tab));
   $('#sheet-title').textContent = SHEET_TITLES[tab] || '';
@@ -251,7 +266,7 @@ function selectTab(tab) {
 
 function renderTab() {
   const body = $('#sheet-body');
-  const fn = { view: tabView, measure: tabMeasure, print: tabPrint, ar: tabAR, export: tabExport, pano: tabPano }[state.tab];
+  const fn = { parts: tabParts, view: tabView, measure: tabMeasure, print: tabPrint, ar: tabAR, export: tabExport, pano: tabPano }[state.tab];
   if (!fn) { body.innerHTML = ''; return; }
   body.innerHTML = fn();
   bindTab(body);
@@ -437,6 +452,7 @@ function bindTab(el) {
   el.querySelectorAll('[data-act]').forEach((b) => b.onclick = () => onAct(b.dataset.act, b));
   el.querySelectorAll('[data-del-ar]').forEach((b) => b.onclick = () => { state.arItems.splice(+b.dataset.delAr, 1); renderTab(); });
   if (state.tab === 'ar' && state.kind === 'hologram' && viewer.object?.material?.uniforms) holoControls(viewer.object);
+  if (state.tab === 'parts') bindParts(el);
   if (state.tab === 'ar') ARSession.supported().then((ok) => { const n = $('#ar-support'); if (n) n.textContent = ok ? (android ? 'AR работает прямо в приложении.' : 'AR доступен на этом устройстве.') : android ? 'Этот телефон не поддерживает ARCore — модель откроется во внешнем AR от Google, если он установлен.' : 'AR недоступен здесь. Нужен Chrome на Android с ARCore и открытие по HTTPS.'; });
 }
 
@@ -533,12 +549,142 @@ async function onAct(act, btn) {
     case 'exp-glb': case 'exp-stl': case 'exp-obj': {
       const f = act.slice(4);
       busy(true, 'Экспортирую…');
-      try { const blob = await exportModel(viewer, f); savedToast(await shareOrDownload(blob, `${fileBase()}.${f}`)); }
+      try { const blob = await editor.withVisibleGeometry(() => exportModel(viewer, f)); savedToast(await shareOrDownload(blob, `${fileBase()}.${f}`)); }
       catch (e) { toast(`Ошибка экспорта: ${e.message}`); }
       finally { busy(false); }
       break;
     }
   }
+}
+
+// ---------- Редактор частей ----------
+const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+const setsKey = () => `orbita-sets:${state.libraryId || (state.sampleId ? `sample:${state.sampleId}` : state.name)}`;
+const loadSets = () => { try { return JSON.parse(localStorage.getItem(setsKey()) || '[]'); } catch { return []; } };
+const saveSets = (list) => localStorage.setItem(setsKey(), JSON.stringify(list));
+
+function tabParts() {
+  if (state.kind !== 'model' || !viewer.object) return '<p class="note">Редактор работает с 3D-моделями: GLB, glTF, VRM, FBX, OBJ, DAE, 3MF.</p>';
+  editor.attach(viewer.object);
+  const parts = editor.parts;
+  if (!parts.length) return '<p class="note">В этой модели одна цельная сетка — отдельных частей нет. Такое бывает у STL и сканов.</p>';
+  const sel = parts.find((p) => p.key === state.partSel) || null;
+  if (editor.selected !== sel) editor.select(sel);
+  const m = editor.materialOf(sel);
+  const hidden = editor.hiddenCount();
+  const sets = loadSets();
+  const selCard = sel ? `
+    <div class="part-card">
+      <div class="part-card-head"><b>${esc(sel.name)}</b><button class="round sm" data-p-unsel aria-label="Снять выбор">✕</button></div>
+      <div class="row">
+        <button class="btn" data-p-toggle="${esc(sel.key)}">${editor.isVisible(sel) ? 'Скрыть' : 'Показать'}</button>
+        <button class="btn" data-p-iso="${esc(sel.key)}">Только эта</button>
+      </div>
+      ${m ? `
+        ${m.color ? `<label class="field color-field">Цвет <input type="color" data-p-color value="#${m.color.getHexString()}"></label>` : ''}
+        <label class="field">Прозрачность: <span data-p-opout>${Math.round((1 - m.opacity) * 100)}%</span><input type="range" min="0" max="0.95" step="0.05" value="${(1 - m.opacity).toFixed(2)}" data-p-opacity></label>
+        <button class="btn" data-p-reset>Вернуть исходный цвет</button>` : '<p class="note">Это группа — цвет меняется у отдельных частей внутри неё.</p>'}
+    </div>` : '<p class="note">Коснитесь части на модели или выберите её в списке.</p>';
+  return `
+    ${selCard}
+    <h3>Наборы</h3>
+    <div class="chips">
+      ${sets.map((x, i) => `<span class="set-chip"><button data-p-set="${i}">${esc(x.name)}</button><button class="x" data-p-setdel="${i}" aria-label="Удалить набор">✕</button></span>`).join('')}
+      <button class="set-chip add" data-p-setsave>+ Сохранить текущий</button>
+    </div>
+    <div class="parts-head">
+      <h3>Части · ${parts.length}${hidden ? ` · скрыто ${hidden}` : ''}</h3>
+      <button class="btn sm" data-p-all="1">Показать всё</button>
+      <button class="btn sm" data-p-all="0">Скрыть всё</button>
+    </div>
+    <div class="parts-list">${parts.map((p) => {
+      const vis = editor.isVisible(p);
+      const shown = editor.shown(p);
+      return `<div class="part-row${p === sel ? ' on' : ''}${shown ? '' : ' off'}" style="--d:${Math.min(p.depth, 6)}" data-p-key="${esc(p.key)}">
+        <button class="eye" data-p-toggle="${esc(p.key)}" aria-label="${vis ? 'Скрыть' : 'Показать'}">${vis ? EYE : EYE_OFF}</button>
+        <button class="pname" data-p-sel="${esc(p.key)}">${p.group ? '▸ ' : p.slot != null ? '◦ ' : ''}${esc(p.name)}</button>
+      </div>`;
+    }).join('')}</div>
+    <h3>Сохранить</h3>
+    <button class="btn primary wide" data-p-savecopy>Сохранить как новую модель</button>
+    <button class="btn wide" style="margin-top:8px" data-p-export>Экспорт GLB (как видно сейчас)</button>
+    <p class="note">Исходный файл не меняется. Скрытые части не попадают в сохранённую копию.</p>`;
+}
+
+function bindParts(el) {
+  const byKey = (k) => editor.parts.find((p) => p.key === k);
+  const rerender = () => { const sb = $('#sheet-body'); const top = sb.scrollTop; renderTab(); sb.scrollTop = top; };
+  el.querySelectorAll('[data-p-toggle]').forEach((b) => b.onclick = () => { const p = byKey(b.dataset.pToggle); editor.setVisible(p, !editor.isVisible(p)); rerender(); });
+  el.querySelectorAll('[data-p-sel]').forEach((b) => b.onclick = () => { state.partSel = state.partSel === b.dataset.pSel ? null : b.dataset.pSel; rerender(); });
+  el.querySelectorAll('[data-p-iso]').forEach((b) => b.onclick = () => { editor.isolate(byKey(b.dataset.pIso)); rerender(); });
+  el.querySelectorAll('[data-p-all]').forEach((b) => b.onclick = () => { editor.setAll(b.dataset.pAll === '1'); rerender(); });
+  el.querySelector('[data-p-unsel]')?.addEventListener('click', () => { state.partSel = null; rerender(); });
+  const sel = () => byKey(state.partSel);
+  const color = el.querySelector('[data-p-color]');
+  if (color) color.oninput = () => editor.setColor(sel(), color.value);
+  const op = el.querySelector('[data-p-opacity]');
+  if (op) op.oninput = () => { editor.setOpacity(sel(), 1 - +op.value); el.querySelector('[data-p-opout]').textContent = `${Math.round(+op.value * 100)}%`; };
+  el.querySelector('[data-p-reset]')?.addEventListener('click', () => { editor.resetMaterial(sel()); rerender(); });
+  el.querySelectorAll('[data-p-set]').forEach((b) => b.onclick = () => { const x = loadSets()[+b.dataset.pSet]; if (x) { editor.apply(x.state); toast(`Набор «${x.name}»`, 1500); rerender(); } });
+  el.querySelectorAll('[data-p-setdel]').forEach((b) => b.onclick = () => { const l = loadSets(); l.splice(+b.dataset.pSetdel, 1); saveSets(l); rerender(); });
+  el.querySelector('[data-p-setsave]')?.addEventListener('click', () => {
+    const list = loadSets();
+    modal(`<div class="modal-head"><h2>Новый набор</h2><button class="icon-btn" data-close>✕</button></div>
+      <p class="note">Запомнится, какие части сейчас показаны и какие скрыты.</p>
+      <label class="field">Название<input data-name value="Набор ${list.length + 1}"></label>
+      <button class="btn primary wide" style="margin-top:12px" data-ok>Сохранить</button>`, (m, close) => {
+      const inp = m.querySelector('[data-name]');
+      inp.focus(); inp.select();
+      m.querySelector('[data-ok]').onclick = () => {
+        const name = inp.value.trim() || `Набор ${list.length + 1}`;
+        list.push({ name, state: editor.snapshot() });
+        saveSets(list); close(); rerender();
+      };
+    });
+  });
+  el.querySelector('[data-p-export]')?.addEventListener('click', () => onAct('exp-glb'));
+  el.querySelector('[data-p-savecopy]')?.addEventListener('click', async () => {
+    busy(true, 'Сохраняю копию…');
+    try {
+      editor.select(null);
+      const blob = await editor.withVisibleGeometry(() => exportModel(viewer, 'glb'));
+      const name = `${fileBase()} (ред.).glb`;
+      const sets = loadSets();
+      await saveToLibrary([new File([blob], name, { type: 'model/gltf-binary' })], name, 'model');
+      state.sampleId = null;
+      state.name = name.replace(/\.glb$/, '');
+      setTitle(state.name);
+      if (sets.length) saveSets(sets);
+      toast('Копия сохранена в «Мои файлы»');
+    } catch (e) { toast(`Не удалось сохранить: ${e.message}`); }
+    finally { busy(false); rerender(); }
+  });
+}
+
+function scrollToPart(key) {
+  requestAnimationFrame(() => {
+    const row = [...document.querySelectorAll('[data-p-key]')].find((r) => r.dataset.pKey === key);
+    row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+}
+
+async function renderEditorHub() {
+  const entries = (await lib.listEntries().catch(() => [])).filter((e) => e.kind === 'model').sort((a, b) => b.opened - a.opened).slice(0, 20);
+  const current = viewer.object && state.kind === 'model' ? state.name : '';
+  return `
+    <div class="hub-top"><h1>Редактор</h1></div>
+    <p class="note">Показывайте и скрывайте отдельные части модели, меняйте цвет и прозрачность, сохраняйте наборы и копии. Работает с GLB, glTF, VRM, FBX, OBJ, DAE и 3MF.</p>
+    <div class="group">
+      ${current ? rowBtn('ed-current', 'cube', 'amber', `Продолжить: ${esc(current)}`, 'Открыть части текущей модели') : ''}
+      ${rowBtn('ed-pick', 'folder', 'blue', 'Открыть файл для редактирования', 'Модель из памяти телефона')}
+      ${rowBtn('ed-sample', 'grid', 'violet', 'Попробовать на примере', 'Робот из каталога')}
+    </div>
+    ${entries.length ? `<div class="section-head"><h2>Мои модели</h2></div>
+    <div class="lib-list">${entries.map((e) => `
+      <div class="lib-item"><div class="pic">${e.thumb ? `<img src="${thumbURL(e.thumb)}" alt="">` : '◆'}</div>
+        <button class="open" data-edit="${e.id}"><div class="t">${esc(e.name.replace(/\.[^.]+$/, ''))}</div><div class="s">${extOf(e.name)} · ${lib.formatBytes(e.size)}</div></button>
+      </div>`).join('')}</div>` : ''}`;
 }
 
 function savedToast(r) {
@@ -774,6 +920,7 @@ state.libQuery = '';
 
 async function showHub(name = state.hub) {
   state.hub = name;
+  state.openToEdit = false;
   viewer.setLightDrag(false);
   pano.close();
   measure.setEnabled(false);
@@ -782,7 +929,7 @@ async function showHub(name = state.hub) {
   document.title = 'Орбита 3D';
   document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === name));
   freeThumbs();
-  const render = { home: renderHome, library: renderLibrary, arhub: renderARHub, settings: renderSettings }[name];
+  const render = { home: renderHome, library: renderLibrary, editor: renderEditorHub, arhub: renderARHub, settings: renderSettings }[name];
   hub.innerHTML = await render();
   bindHub();
 }
@@ -917,6 +1064,7 @@ function bindHub() {
   hub.querySelectorAll('[data-h]').forEach((b) => b.onclick = () => hubAction(b.dataset.h));
   hub.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => openEntry(b.dataset.open));
   hub.querySelectorAll('[data-sample]').forEach((b) => b.onclick = () => openSample(b.dataset.sample));
+  hub.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => { state.openToEdit = true; openEntry(b.dataset.edit).finally(() => { state.openToEdit = false; }); });
   hub.querySelectorAll('[data-libtab]').forEach((b) => b.onclick = () => { state.libTab = b.dataset.libtab; showHub('library'); });
   hub.querySelectorAll('[data-emenu]').forEach((b) => b.onclick = () => entryMenu(b.dataset.emenu));
   hub.querySelectorAll('[data-smenu]').forEach((b) => b.onclick = () => sampleMenu(b.dataset.smenu));
@@ -940,6 +1088,9 @@ function bindHub() {
 async function hubAction(a) {
   switch (a) {
     case 'pick': pickFiles(); break;
+    case 'ed-pick': state.openToEdit = true; pickFiles(); break;
+    case 'ed-current': setScreen('viewer'); selectTab('parts'); break;
+    case 'ed-sample': state.openToEdit = true; openSample('robot'); break;
     case 'pick-media': pickFiles('image/*,video/*'); break;
     case 'go-library': state.libTab = 'files'; showHub('library'); break;
     case 'lib-files': state.libTab = 'files'; showHub('library'); break;
@@ -1079,6 +1230,7 @@ document.querySelectorAll('[data-v]').forEach((b) => b.onclick = async () => {
       break;
     case 'more': {
       const rows = [
+        ['parts', 'cube', 'rose', 'Части модели (редактор)', () => selectTab('parts')],
         ['view', 'grid', 'amber', 'Внешний вид', () => selectTab('view')],
         ['measure', 'ruler', 'teal', 'Размеры и линейка', () => selectTab('measure')],
         ['print', 'cube', 'blue', '3D-печать', () => selectTab('print')],
