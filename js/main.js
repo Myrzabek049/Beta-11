@@ -17,6 +17,7 @@ const app = $('#app');
 const viewer = new Viewer($('#canvas'));
 const pano = new PanoViewer(viewer);
 const editor = new PartsEditor(viewer);
+window.orbitaEditor = editor; // для отладки в консоли
 window.orbita = { viewer, THREE }; // для отладки в консоли
 
 const android = window.OrbitaAndroid || null;
@@ -166,6 +167,8 @@ function showModel(res, name) {
   editor.detach();
   viewer.setObject(res.object, { animations: res.animations, upAxis: res.upAxis });
   viewer.modelUpdate = res.update || null;
+  state.vrm = res.vrm || null;
+  state.partSel = null; state.edMode = 'parts'; state.partGizmo = 'off';
   viewer.modelScale = 1;
   viewer.autoRotate = localStorage.getItem('orbita-spin') === '1';
   applyGridPref();
@@ -222,9 +225,17 @@ canvas.addEventListener('pointerup', (e) => {
   if (moved > 8) return;
   const now = performance.now();
   if (state.tab === 'parts' && editor.object) {
-    const p = editor.pick(e.clientX, e.clientY);
-    if (p) { state.partSel = p.key; editor.select(p); renderTab(); scrollToPart(p.key); }
     lastTap = now;
+    if (editor.busyDragging()) return;
+    if (editor.mode === 'pose') {
+      const b = editor.pickBone(e.clientX, e.clientY);
+      if (b) { editor.selectBone(b); renderTab(); }
+      return;
+    }
+    if (editor.mode === 'parts') {
+      const p = editor.pick(e.clientX, e.clientY);
+      if (p) { state.partSel = p.key; editor.select(p); renderTab(); scrollToPart(p.key); }
+    }
     return;
   }
   if (measure.enabled) {
@@ -241,7 +252,7 @@ canvas.addEventListener('pointerup', (e) => {
 
 // ---------- Вкладки и нижняя панель ----------
 const sheet = $('#sheet');
-const SHEET_TITLES = { parts: 'Части модели', view: 'Внешний вид', measure: 'Размеры', print: '3D-печать', ar: 'Дополненная реальность', export: 'Экспорт', pano: 'Панорама 360°' };
+const SHEET_TITLES = { parts: 'Редактор', view: 'Внешний вид', measure: 'Размеры', print: '3D-печать', ar: 'Дополненная реальность', export: 'Экспорт', pano: 'Панорама 360°' };
 $('#sheet-grip').onclick = () => selectTab(null);
 $('#sheet-close').onclick = () => selectTab(null);
 document.querySelectorAll('[data-tool]').forEach((b) => b.onclick = () => selectTab(state.tab === b.dataset.tool && sheet.classList.contains('open') ? null : b.dataset.tool));
@@ -256,7 +267,7 @@ function openSheet(on) {
 }
 function selectTab(tab) {
   if (state.tab === 'measure' && tab !== 'measure') measure.setEnabled(false);
-  if (state.tab === 'parts' && tab !== 'parts') editor.select(null);
+  if (state.tab === 'parts' && tab !== 'parts') { editor.select(null); editor.gizmo(null); editor.setMode('parts'); state.edMode = 'parts'; }
   state.tab = tab;
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tab));
   $('#sheet-title').textContent = SHEET_TITLES[tab] || '';
@@ -459,6 +470,9 @@ function bindTab(el) {
 function onSeg(key, v) {
   switch (key) {
     case 'mode': viewer.setMode(v); break;
+    case 'edmode': state.edMode = v; break;
+    case 'pgizmo': state.partGizmo = v; break;
+    case 'bgizmo': state.boneGizmo = v; break;
     case 'light': viewer.setLighting(v); break;
     case 'bg': viewer.setBackground(v); break;
     case 'display': viewer.display = v; viewer.camera.clearViewOffset(); if (v !== 'normal') toast(v === 'anaglyph' ? 'Нужны красно-голубые очки' : 'Поверните телефон горизонтально'); viewer.resize(); break;
@@ -564,13 +578,40 @@ const setsKey = () => `orbita-sets:${state.libraryId || (state.sampleId ? `sampl
 const loadSets = () => { try { return JSON.parse(localStorage.getItem(setsKey()) || '[]'); } catch { return []; } };
 const saveSets = (list) => localStorage.setItem(setsKey(), JSON.stringify(list));
 
+const ED_ICON = {
+  undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
+  redo: '<svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>',
+};
+const posesKey = () => `orbita-poses:${state.libraryId || (state.sampleId ? `sample:${state.sampleId}` : state.name)}`;
+const loadPoses = () => { try { return JSON.parse(localStorage.getItem(posesKey()) || '[]'); } catch { return []; } };
+const savePoses = (list) => localStorage.setItem(posesKey(), JSON.stringify(list));
+const deg = (r) => Math.round(THREE.MathUtils.radToDeg(r));
+
 function tabParts() {
   if (state.kind !== 'model' || !viewer.object) return '<p class="note">Редактор работает с 3D-моделями: GLB, glTF, VRM, FBX, OBJ, DAE, 3MF.</p>';
-  editor.attach(viewer.object);
+  editor.attach(viewer.object, { vrm: state.vrm });
+  const modes = [['parts', 'Части'], ['pose', 'Поза'], ['face', 'Лицо']];
+  const mode = state.edMode || 'parts';
+  editor.setMode(mode);
+  const top = `
+    <div class="ed-top">
+      ${seg('edmode', modes, mode)}
+      <button class="round sm" data-p-undo ${editor.canUndo() ? '' : 'disabled'} aria-label="Отменить">${ED_ICON.undo}</button>
+      <button class="round sm" data-p-redo ${editor.canRedo() ? '' : 'disabled'} aria-label="Повторить">${ED_ICON.redo}</button>
+    </div>`;
+  if (mode === 'pose') return top + poseHTML();
+  if (mode === 'face') return top + faceHTML();
+  return top + partsHTML();
+}
+
+function partsHTML() {
   const parts = editor.parts;
   if (!parts.length) return '<p class="note">В этой модели одна цельная сетка — отдельных частей нет. Такое бывает у STL и сканов.</p>';
   const sel = parts.find((p) => p.key === state.partSel) || null;
   if (editor.selected !== sel) editor.select(sel);
+  const gm = sel && sel.slot == null ? (state.partGizmo || 'off') : 'off';
+  if (sel && sel.slot == null && gm !== 'off') { if (editor.tc?.object !== sel.obj || editor.gizmoMode !== gm) editor.gizmo(sel.obj, gm); }
+  else editor.gizmo(null);
   const m = editor.materialOf(sel);
   const hidden = editor.hiddenCount();
   const sets = loadSets();
@@ -581,10 +622,16 @@ function tabParts() {
         <button class="btn" data-p-toggle="${esc(sel.key)}">${editor.isVisible(sel) ? 'Скрыть' : 'Показать'}</button>
         <button class="btn" data-p-iso="${esc(sel.key)}">Только эта</button>
       </div>
+      ${sel.slot == null ? `
+        <div class="sub">Положение на модели</div>
+        ${seg('pgizmo', [['off', 'Нет'], ['translate', '✥ Двигать'], ['rotate', '⟳ Вращать'], ['scale', '⤢ Размер']], gm)}
+        ${gm !== 'off' ? '<p class="note">Тяните стрелки, кольца или кубики прямо на модели.</p>' : ''}
+        <button class="btn" data-p-xreset>Вернуть на место</button>` : ''}
       ${m ? `
+        <div class="sub">Материал</div>
         ${m.color ? `<label class="field color-field">Цвет <input type="color" data-p-color value="#${m.color.getHexString()}"></label>` : ''}
         <label class="field">Прозрачность: <span data-p-opout>${Math.round((1 - m.opacity) * 100)}%</span><input type="range" min="0" max="0.95" step="0.05" value="${(1 - m.opacity).toFixed(2)}" data-p-opacity></label>
-        <button class="btn" data-p-reset>Вернуть исходный цвет</button>` : '<p class="note">Это группа — цвет меняется у отдельных частей внутри неё.</p>'}
+        <button class="btn" data-p-reset>Вернуть исходный цвет</button>` : ''}
     </div>` : '<p class="note">Коснитесь части на модели или выберите её в списке.</p>';
   return `
     ${selCard}
@@ -606,59 +653,142 @@ function tabParts() {
         <button class="pname" data-p-sel="${esc(p.key)}">${p.group ? '▸ ' : p.slot != null ? '◦ ' : ''}${esc(p.name)}</button>
       </div>`;
     }).join('')}</div>
+    ${saveHTML()}`;
+}
+
+function saveHTML() {
+  return `
     <h3>Сохранить</h3>
     <button class="btn primary wide" data-p-savecopy>Сохранить как новую модель</button>
     <button class="btn wide" style="margin-top:8px" data-p-export>Экспорт GLB (как видно сейчас)</button>
-    <p class="note">Исходный файл не меняется. Скрытые части не попадают в сохранённую копию.</p>`;
+    <p class="note">Исходный файл не меняется. Скрытые части не попадают в копию, поза и выражение лица сохраняются.</p>`;
+}
+
+function poseHTML() {
+  const bones = editor.bones;
+  if (!bones.length) return '<p class="note">У этой модели нет скелета, поэтому позу менять нельзя. Части можно двигать и вращать во вкладке «Части».</p>';
+  const b = editor.boneSel && bones.includes(editor.boneSel) ? editor.boneSel : null;
+  const poses = loadPoses();
+  const gm = b ? (b.canMove && state.boneGizmo === 'translate' ? 'translate' : 'rotate') : null;
+  if (b && (editor.tc?.object !== b.node || editor.gizmoMode !== gm)) editor.gizmo(b.node, gm);
+  if (!b) editor.gizmo(null);
+  const groups = [];
+  for (const x of bones) { let g = groups.find((y) => y.name === x.group); if (!g) groups.push(g = { name: x.group, list: [] }); g.list.push(x); }
+  const showFine = !!state.showFineBones;
+  return `
+    ${b ? `
+      <div class="part-card">
+        <div class="part-card-head"><b>${esc(b.name)}</b><button class="round sm" data-b-unsel aria-label="Снять выбор">✕</button></div>
+        ${b.canMove ? seg('bgizmo', [['rotate', '⟳ Вращать'], ['translate', '✥ Двигать']], gm) : ''}
+        ${['x', 'y', 'z'].map((ax) => `<label class="field">Поворот ${ax.toUpperCase()}: <span data-b-out="${ax}">${deg(b.node.rotation[ax])}°</span><input type="range" min="-180" max="180" step="1" value="${deg(b.node.rotation[ax])}" data-b-rot="${ax}"></label>`).join('')}
+        <button class="btn" data-b-reset>Сбросить эту кость</button>
+      </div>` : '<p class="note">Коснитесь сустава на модели или выберите кость ниже. Крутите кольца на модели или ползунки.</p>'}
+    <h3>Позы</h3>
+    <div class="chips">
+      <button class="set-chip add" data-b-rest>Исходная поза</button>
+      ${poses.map((x, i) => `<span class="set-chip"><button data-b-pose="${i}">${esc(x.name)}</button><button class="x" data-b-posedel="${i}" aria-label="Удалить позу">✕</button></span>`).join('')}
+      <button class="set-chip add" data-b-posesave>+ Сохранить позу</button>
+    </div>
+    ${viewer.actions.length ? '<button class="btn wide" style="margin-top:8px" data-b-anim>▶ Включить анимацию снова</button>' : ''}
+    ${groups.filter((g) => showFine || !g.list.every((x) => x.fine)).map((g) => `
+      <div class="sub">${esc(g.name)}</div>
+      <div class="bone-grid">${g.list.filter((x) => showFine || !x.fine || g.list.every((y) => y.fine)).map((x) => `<button class="bone${x === b ? ' on' : ''}" data-b-sel="${esc(x.key)}">${esc(x.name)}</button>`).join('')}</div>`).join('')}
+    ${bones.some((x) => x.fine) ? `<label class="switch">Показать пальцы и мелкие кости <input type="checkbox" data-b-fine ${showFine ? 'checked' : ''}></label>` : ''}
+    ${saveHTML()}`;
+}
+
+function faceHTML() {
+  const ex = editor.exprs;
+  if (!ex.length) return '<p class="note">В этой модели нет выражений лица (blend shapes). Они есть у большинства VRM-моделей и у персонажей из VRoid.</p>';
+  return `
+    <p class="note">${state.vrm ? 'Эмоции и движения рта персонажа.' : 'Морфы модели (blend shapes).'}</p>
+    ${ex.map((e, i) => `<label class="field">${esc(e.name)}: <span data-f-out="${i}">${Math.round(e.get() * 100)}%</span><input type="range" min="0" max="1" step="0.01" value="${e.get()}" data-f="${i}"></label>`).join('')}
+    <button class="btn wide" data-f-reset>Сбросить лицо</button>
+    ${saveHTML()}`;
 }
 
 function bindParts(el) {
   const byKey = (k) => editor.parts.find((p) => p.key === k);
   const rerender = () => { const sb = $('#sheet-body'); const top = sb.scrollTop; renderTab(); sb.scrollTop = top; };
-  el.querySelectorAll('[data-p-toggle]').forEach((b) => b.onclick = () => { const p = byKey(b.dataset.pToggle); editor.setVisible(p, !editor.isVisible(p)); rerender(); });
-  el.querySelectorAll('[data-p-sel]').forEach((b) => b.onclick = () => { state.partSel = state.partSel === b.dataset.pSel ? null : b.dataset.pSel; rerender(); });
-  el.querySelectorAll('[data-p-iso]').forEach((b) => b.onclick = () => { editor.isolate(byKey(b.dataset.pIso)); rerender(); });
-  el.querySelectorAll('[data-p-all]').forEach((b) => b.onclick = () => { editor.setAll(b.dataset.pAll === '1'); rerender(); });
-  el.querySelector('[data-p-unsel]')?.addEventListener('click', () => { state.partSel = null; rerender(); });
+  editor.onChange = () => { if (state.tab === 'parts') rerender(); };
+  const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => b.addEventListener('click', () => fn(b)));
+  const syncUndo = () => { const u = el.querySelector('[data-p-undo]'); const r = el.querySelector('[data-p-redo]'); if (u) u.disabled = !editor.canUndo(); if (r) r.disabled = !editor.canRedo(); };
+  el.addEventListener('input', syncUndo);
+  on('[data-p-undo]', () => { if (editor.undo()) rerender(); });
+  on('[data-p-redo]', () => { if (editor.redo()) rerender(); });
+  on('[data-p-toggle]', (b) => { const p = byKey(b.dataset.pToggle); editor.setVisible(p, !editor.isVisible(p)); rerender(); });
+  on('[data-p-sel]', (b) => { state.partSel = state.partSel === b.dataset.pSel ? null : b.dataset.pSel; rerender(); });
+  on('[data-p-iso]', (b) => { editor.isolate(byKey(b.dataset.pIso)); rerender(); });
+  on('[data-p-all]', (b) => { editor.setAll(b.dataset.pAll === '1'); rerender(); });
+  on('[data-p-unsel]', () => { state.partSel = null; rerender(); });
   const sel = () => byKey(state.partSel);
+  on('[data-p-xreset]', () => { editor.resetTransform(sel()); rerender(); });
   const color = el.querySelector('[data-p-color]');
   if (color) color.oninput = () => editor.setColor(sel(), color.value);
   const op = el.querySelector('[data-p-opacity]');
   if (op) op.oninput = () => { editor.setOpacity(sel(), 1 - +op.value); el.querySelector('[data-p-opout]').textContent = `${Math.round(+op.value * 100)}%`; };
-  el.querySelector('[data-p-reset]')?.addEventListener('click', () => { editor.resetMaterial(sel()); rerender(); });
-  el.querySelectorAll('[data-p-set]').forEach((b) => b.onclick = () => { const x = loadSets()[+b.dataset.pSet]; if (x) { editor.apply(x.state); toast(`Набор «${x.name}»`, 1500); rerender(); } });
-  el.querySelectorAll('[data-p-setdel]').forEach((b) => b.onclick = () => { const l = loadSets(); l.splice(+b.dataset.pSetdel, 1); saveSets(l); rerender(); });
-  el.querySelector('[data-p-setsave]')?.addEventListener('click', () => {
-    const list = loadSets();
-    modal(`<div class="modal-head"><h2>Новый набор</h2><button class="icon-btn" data-close>✕</button></div>
-      <p class="note">Запомнится, какие части сейчас показаны и какие скрыты.</p>
-      <label class="field">Название<input data-name value="Набор ${list.length + 1}"></label>
+  on('[data-p-reset]', () => { editor.resetMaterial(sel()); rerender(); });
+  on('[data-p-set]', (b) => { const x = loadSets()[+b.dataset.pSet]; if (x) { editor.apply(x.state); toast(`Набор «${x.name}»`, 1500); rerender(); } });
+  on('[data-p-setdel]', (b) => { const l = loadSets(); l.splice(+b.dataset.pSetdel, 1); saveSets(l); rerender(); });
+  const askName = (title, text, def, onOk) => modal(`<div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" data-close>✕</button></div>
+      <p class="note">${esc(text)}</p>
+      <label class="field">Название<input data-name value="${esc(def)}"></label>
       <button class="btn primary wide" style="margin-top:12px" data-ok>Сохранить</button>`, (m, close) => {
-      const inp = m.querySelector('[data-name]');
-      inp.focus(); inp.select();
-      m.querySelector('[data-ok]').onclick = () => {
-        const name = inp.value.trim() || `Набор ${list.length + 1}`;
-        list.push({ name, state: editor.snapshot() });
-        saveSets(list); close(); rerender();
-      };
-    });
+    const inp = m.querySelector('[data-name]');
+    inp.focus(); inp.select();
+    m.querySelector('[data-ok]').onclick = () => { onOk(inp.value.trim() || def); close(); rerender(); };
   });
-  el.querySelector('[data-p-export]')?.addEventListener('click', () => onAct('exp-glb'));
-  el.querySelector('[data-p-savecopy]')?.addEventListener('click', async () => {
+  on('[data-p-setsave]', () => {
+    const list = loadSets();
+    askName('Новый набор', 'Запомнится, какие части сейчас показаны и какие скрыты.', `Набор ${list.length + 1}`, (name) => { list.push({ name, state: editor.snapshot() }); saveSets(list); });
+  });
+  // Поза
+  const bone = (k) => editor.bones.find((x) => x.key === k);
+  on('[data-b-sel]', (b) => { const x = bone(b.dataset.bSel); editor.selectBone(editor.boneSel === x ? null : x); rerender(); });
+  on('[data-b-unsel]', () => { editor.selectBone(null); rerender(); });
+  el.querySelectorAll('[data-b-rot]').forEach((r) => r.oninput = () => {
+    if (!editor.boneSel) return;
+    editor.setBoneRot(editor.boneSel, r.dataset.bRot, +r.value);
+    el.querySelector(`[data-b-out="${r.dataset.bRot}"]`).textContent = `${r.value}°`;
+  });
+  on('[data-b-reset]', () => { if (editor.boneSel) editor.resetBone(editor.boneSel); rerender(); });
+  on('[data-b-rest]', () => { editor.resetPose(); rerender(); });
+  on('[data-b-anim]', () => { state.edMode = 'parts'; editor.setMode('parts'); viewer.playAnimation(0); rerender(); toast('Анимация снова играет', 1500); });
+  on('[data-b-pose]', (b) => { const x = loadPoses()[+b.dataset.bPose]; if (x) { editor.applyPose(x.pose); toast(`Поза «${x.name}»`, 1500); rerender(); } });
+  on('[data-b-posedel]', (b) => { const l = loadPoses(); l.splice(+b.dataset.bPosedel, 1); savePoses(l); rerender(); });
+  on('[data-b-posesave]', () => {
+    const list = loadPoses();
+    askName('Новая поза', 'Запомнятся положение костей и выражение лица.', `Поза ${list.length + 1}`, (name) => { list.push({ name, pose: editor.poseSnapshot() }); savePoses(list); });
+  });
+  const fine = el.querySelector('[data-b-fine]');
+  if (fine) fine.onchange = () => { state.showFineBones = fine.checked; rerender(); };
+  // Лицо
+  el.querySelectorAll('[data-f]').forEach((r) => r.oninput = () => {
+    editor.setExpr(editor.exprs[+r.dataset.f], +r.value);
+    el.querySelector(`[data-f-out="${r.dataset.f}"]`).textContent = `${Math.round(+r.value * 100)}%`;
+  });
+  on('[data-f-reset]', () => { editor.resetFace(); rerender(); });
+  // Сохранение
+  on('[data-p-export]', () => { editor.gizmo(null); editor.select(null); onAct('exp-glb').finally(rerender); });
+  on('[data-p-savecopy]', async () => {
     busy(true, 'Сохраняю копию…');
     try {
       editor.select(null);
+      editor.gizmo(null);
+      if (editor.skel) editor.skel.visible = false;
       const blob = await editor.withVisibleGeometry(() => exportModel(viewer, 'glb'));
       const name = `${fileBase()} (ред.).glb`;
       const sets = loadSets();
+      const poses = loadPoses();
       await saveToLibrary([new File([blob], name, { type: 'model/gltf-binary' })], name, 'model');
       state.sampleId = null;
       state.name = name.replace(/\.glb$/, '');
       setTitle(state.name);
       if (sets.length) saveSets(sets);
+      if (poses.length) savePoses(poses);
       toast('Копия сохранена в «Мои файлы»');
     } catch (e) { toast(`Не удалось сохранить: ${e.message}`); }
-    finally { busy(false); rerender(); }
+    finally { if (editor.skel) editor.skel.visible = true; busy(false); rerender(); }
   });
 }
 
@@ -884,6 +1014,16 @@ function showFormats() {
     <div class="list">${rows.map(([n, d]) => `<div class="item"><div class="grow"><div class="name">${n}</div><div class="sub">${d}</div></div></div>`).join('')}</div>
     <p class="note">Все файлы открываются на устройстве и никуда не загружаются.</p>`);
 }
+
+// Ctrl+Z / Ctrl+Y в редакторе (на компьютере).
+document.addEventListener('keydown', (e) => {
+  if (state.tab !== 'parts' || !(e.ctrlKey || e.metaKey) || /INPUT|TEXTAREA/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range') return;
+  const k = e.key.toLowerCase();
+  const redo = k === 'y' || (k === 'z' && e.shiftKey);
+  if (k !== 'z' && k !== 'y') return;
+  e.preventDefault();
+  if (redo ? editor.redo() : editor.undo()) renderTab();
+});
 
 // ---------- Разделы: главная, библиотека, AR, настройки ----------
 const ICON = {
@@ -1230,7 +1370,7 @@ document.querySelectorAll('[data-v]').forEach((b) => b.onclick = async () => {
       break;
     case 'more': {
       const rows = [
-        ['parts', 'cube', 'rose', 'Части модели (редактор)', () => selectTab('parts')],
+        ['parts', 'cube', 'rose', 'Редактор: части, поза, лицо', () => selectTab('parts')],
         ['view', 'grid', 'amber', 'Внешний вид', () => selectTab('view')],
         ['measure', 'ruler', 'teal', 'Размеры и линейка', () => selectTab('measure')],
         ['print', 'cube', 'blue', '3D-печать', () => selectTab('print')],

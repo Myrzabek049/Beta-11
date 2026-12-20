@@ -26,6 +26,18 @@ export class Viewer {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
+    {
+      // Сдвиг кадра по вертикали (см. applyInset) переживает любой пересчёт проекции.
+      const cam = this.camera;
+      const update = cam.updateProjectionMatrix.bind(cam);
+      cam.updateProjectionMatrix = () => {
+        update();
+        if (this.shiftY) {
+          cam.projectionMatrix.elements[9] -= this.shiftY;
+          cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+        }
+      };
+    }
     this.camera.position.set(2, 1.5, 3);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -121,8 +133,11 @@ export class Viewer {
 
   applyInset(w, h) {
     const inset = this.inset || 0;
-    if (inset > 0 && this.display === 'normal') this.camera.setViewOffset(w, h + inset, 0, inset, w, h);
-    else this.camera.clearViewOffset();
+    // Сдвигаем изображение вверх на половину высоты панели, не меняя масштаба:
+    // центр сцены оказывается посередине свободной части экрана.
+    this.camera.aspect = w / h;
+    this.camera.clearViewOffset();
+    this.shiftY = inset > 0 && this.display === 'normal' ? inset / h : 0;
     this.camera.updateProjectionMatrix();
   }
 

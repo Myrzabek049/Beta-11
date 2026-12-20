@@ -87,7 +87,7 @@ async function loadByExt(e, file, url, files, manager, renderer) {
       if (vrm) {
         vrmLib.VRMUtils.rotateVRM0(vrm);
         vrm.scene.traverse((o) => { o.frustumCulled = false; });
-        return { object: vrm.scene, animations: gltf.animations || [], kind: 'model', upAxis: 'y', update: (dt) => vrm.update(dt) };
+        return { object: vrm.scene, animations: gltf.animations || [], kind: 'model', upAxis: 'y', update: (dt) => vrm.update(dt), vrm };
       }
       return { object: gltf.scene, animations: gltf.animations || [], kind: 'model', upAxis: 'y' };
     }

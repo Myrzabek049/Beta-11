@@ -21,6 +21,7 @@ self.PRECACHE = [
  "./icons/icon.svg",
  "./vendor/gifenc/gifenc.esm.js",
  "./vendor/three/addons/controls/OrbitControls.js",
+ "./vendor/three/addons/controls/TransformControls.js",
  "./vendor/three/addons/curves/NURBSCurve.js",
  "./vendor/three/addons/curves/NURBSUtils.js",
  "./vendor/three/addons/effects/AnaglyphEffect.js",

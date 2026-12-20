@@ -12,7 +12,7 @@ const entries = [
   'loaders/XYZLoader.js', 'loaders/3MFLoader.js', 'loaders/DRACOLoader.js', 'loaders/KTX2Loader.js',
   'loaders/SPLATLoader.js', 'loaders/SPZLoader.js', 'loaders/GaussianSplatPLYLoader.js',
   'libs/meshopt_decoder.module.js',
-  'controls/OrbitControls.js', 'environments/RoomEnvironment.js',
+  'controls/OrbitControls.js', 'controls/TransformControls.js', 'environments/RoomEnvironment.js',
   'effects/AnaglyphEffect.js', 'effects/StereoEffect.js',
   'exporters/GLTFExporter.js', 'exporters/STLExporter.js', 'exporters/OBJExporter.js',
   'utils/BufferGeometryUtils.js', 'utils/SkeletonUtils.js',
