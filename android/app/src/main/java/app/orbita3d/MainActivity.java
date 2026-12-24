@@ -154,17 +154,32 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
                 String[] types = params.getAcceptTypes();
                 String type = types != null && types.length == 1 && types[0] != null && !types[0].isEmpty() ? types[0] : "*/*";
-                i.setType(type.startsWith(".") ? "*/*" : type);
+                if (type.startsWith(".")) type = "*/*";
+                // «Спрашивать»: GET_CONTENT показывает список приложений — CX Проводник,
+                // «Файлы», галерея и т. п. (можно выбрать «Всегда»). «Системный» — сразу встроенный выбор файлов.
+                boolean ask = !"system".equals(getSharedPreferences("orbita", MODE_PRIVATE).getString("picker", "ask"));
+                Intent i = new Intent(ask ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                if (type.contains(",")) {
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, type.split("\\s*,\\s*"));
+                } else i.setType(type);
                 i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 try {
                     startActivityForResult(i, REQ_FILES);
                 } catch (ActivityNotFoundException e) {
-                    fileCallback = null;
-                    return false;
+                    try {
+                        Intent d = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        d.addCategory(Intent.CATEGORY_OPENABLE);
+                        d.setType("*/*");
+                        d.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                        startActivityForResult(d, REQ_FILES);
+                    } catch (ActivityNotFoundException e2) {
+                        fileCallback = null;
+                        return false;
+                    }
                 }
                 return true;
             }
@@ -242,7 +257,7 @@ public class MainActivity extends Activity {
         if (intent == null) return;
         List<Uri> uris = new ArrayList<>();
         String action = intent.getAction();
-        if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
+        if ((Intent.ACTION_VIEW.equals(action) || Intent.ACTION_EDIT.equals(action)) && intent.getData() != null) {
             uris.add(intent.getData());
         } else if (Intent.ACTION_SEND.equals(action)) {
             Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -456,6 +471,31 @@ public class MainActivity extends Activity {
         /** AR-фото: overlay — PNG-слой с моделями из WebView (base64). */
         @JavascriptInterface
         public void arPhoto(String overlayBase64) { ar.requestPhoto(overlayBase64); }
+
+        /** Как выбирать файлы: "ask" — список приложений (CX Проводник и др.), "system" — встроенный выбор. */
+        @JavascriptInterface
+        public String getPicker() { return getSharedPreferences("orbita", MODE_PRIVATE).getString("picker", "ask"); }
+
+        @JavascriptInterface
+        public void setPicker(String mode) { getSharedPreferences("orbita", MODE_PRIVATE).edit().putString("picker", "system".equals(mode) ? "system" : "ask").apply(); }
+
+        /** Открыть папку «Загрузки/Орбита 3D» в файловом менеджере (CX Проводник и др.). */
+        @JavascriptInterface
+        public boolean openSavedFolder() {
+            try {
+                Uri dir = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2F%D0%9E%D1%80%D0%B1%D0%B8%D1%82%D0%B0%203D");
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(dir, "vnd.android.document/directory");
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(i, "Открыть папку «Орбита 3D»");
+                runOnUiThread(() -> {
+                    try { startActivity(chooser); } catch (Exception e) { toast("Папка: Загрузки / Орбита 3D"); }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
 
         @JavascriptInterface
         public String version() {

@@ -1186,6 +1186,17 @@ async function renderSettings() {
       <label class="switch">Сетка на полу по умолчанию <input type="checkbox" data-set="grid" ${localStorage.getItem('orbita-grid') !== '0' ? 'checked' : ''}></label>
       <label class="switch">Автоповорот при открытии <input type="checkbox" data-set="spin" ${localStorage.getItem('orbita-spin') === '1' ? 'checked' : ''}></label>
     </div>
+    ${android?.getPicker ? `
+    <div class="group-title">Файлы и проводник</div>
+    <div class="group" style="padding:10px 14px">
+      <div class="note" style="margin:0 0 8px">Чем выбирать файлы по кнопке «Выбрать файл»</div>
+      <div class="seg" data-picker>
+        <button data-v="ask" class="${android.getPicker() !== 'system' ? 'on' : ''}">Спрашивать (CX Проводник и др.)</button>
+        <button data-v="system" class="${android.getPicker() === 'system' ? 'on' : ''}">Системный выбор</button>
+      </div>
+      <p class="note" style="margin:8px 0 0">В CX Проводнике нажмите на 3D-файл → «Открыть с помощью» → «Орбита 3D». Сохранённое приложением лежит в папке «Download / Орбита 3D».</p>
+    </div>
+    <div class="group">${rowBtn('saved-folder', 'folder', 'amber', 'Открыть папку с сохранёнными', 'Download / Орбита 3D — в проводнике')}</div>` : ''}
     <div class="group-title">Хранилище</div>
     <div class="group">
       ${rowBtn('lib-files', 'folder', 'blue', 'Мои файлы', info ? `Занято ${lib.formatBytes(info.usage)}` : '')}
@@ -1208,6 +1219,11 @@ function bindHub() {
   hub.querySelectorAll('[data-libtab]').forEach((b) => b.onclick = () => { state.libTab = b.dataset.libtab; showHub('library'); });
   hub.querySelectorAll('[data-emenu]').forEach((b) => b.onclick = () => entryMenu(b.dataset.emenu));
   hub.querySelectorAll('[data-smenu]').forEach((b) => b.onclick = () => sampleMenu(b.dataset.smenu));
+  hub.querySelectorAll('[data-picker] button').forEach((b) => b.onclick = () => {
+    android?.setPicker?.(b.dataset.v);
+    toast(b.dataset.v === 'system' ? 'Файлы — через системный выбор' : 'При выборе файла появится список приложений: выберите CX Проводник и «Всегда»', 4000);
+    showHub('settings');
+  });
   hub.querySelectorAll('[data-theme-opt]').forEach((b) => b.onclick = () => { setTheme(b.dataset.themeOpt); showHub('settings'); });
   hub.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => {
     if (c.dataset.set === 'grid') { localStorage.setItem('orbita-grid', c.checked ? '1' : '0'); applyGridPref(); }
@@ -1228,6 +1244,7 @@ function bindHub() {
 async function hubAction(a) {
   switch (a) {
     case 'pick': pickFiles(); break;
+    case 'saved-folder': if (!android?.openSavedFolder?.()) toast('Папка: Download / Орбита 3D'); break;
     case 'ed-pick': state.openToEdit = true; pickFiles(); break;
     case 'ed-current': setScreen('viewer'); selectTab('parts'); break;
     case 'ed-sample': state.openToEdit = true; openSample('robot'); break;
