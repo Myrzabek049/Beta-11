@@ -1,5 +1,5 @@
 // Офлайн-кэш приложения и приём файлов из меню «Поделиться».
-const VERSION = 'orbita-v9';
+const VERSION = 'orbita-v10';
 importScripts('precache.js');
 
 self.addEventListener('install', (e) => {

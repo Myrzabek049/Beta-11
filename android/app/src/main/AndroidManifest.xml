@@ -7,6 +7,11 @@
     <queries>
         <package android:name="com.google.ar.core" />
         <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.cxinventor.file.explorer" />
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />

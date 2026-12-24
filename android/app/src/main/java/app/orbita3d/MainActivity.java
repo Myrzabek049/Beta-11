@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + HOST + "/assets/www/index.html";
     private static final int REQ_FILES = 1;
+    private static final String CX = "com.cxinventor.file.explorer";
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -157,24 +158,37 @@ public class MainActivity extends Activity {
                 String[] types = params.getAcceptTypes();
                 String type = types != null && types.length == 1 && types[0] != null && !types[0].isEmpty() ? types[0] : "*/*";
                 if (type.startsWith(".")) type = "*/*";
-                // «Спрашивать»: GET_CONTENT показывает список приложений — CX Проводник,
-                // «Файлы», галерея и т. п. (можно выбрать «Всегда»). «Системный» — сразу встроенный выбор файлов.
-                boolean ask = !"system".equals(getSharedPreferences("orbita", MODE_PRIVATE).getString("picker", "ask"));
-                Intent i = new Intent(ask ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
+                boolean multi = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                String mode = pickerMode();
+                Intent get = new Intent(Intent.ACTION_GET_CONTENT);
                 if (type.contains(",")) {
-                    i.setType("*/*");
-                    i.putExtra(Intent.EXTRA_MIME_TYPES, type.split("\\s*,\\s*"));
-                } else i.setType(type);
-                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                    get.setType("*/*");
+                    get.putExtra(Intent.EXTRA_MIME_TYPES, type.split("\\s*,\\s*"));
+                } else get.setType(type);
+                get.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multi);
+                Intent launch;
+                if ("cx".equals(mode) && cxInstalled()) {
+                    // Сразу CX Проводник.
+                    launch = new Intent(get).setPackage(CX);
+                    if (launch.resolveActivity(getPackageManager()) == null) launch = Intent.createChooser(get, "Чем выбрать файл");
+                } else if ("system".equals(mode)) {
+                    launch = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    launch.addCategory(Intent.CATEGORY_OPENABLE);
+                    launch.setType(get.getType());
+                    if (get.hasExtra(Intent.EXTRA_MIME_TYPES)) launch.putExtra(Intent.EXTRA_MIME_TYPES, get.getStringArrayExtra(Intent.EXTRA_MIME_TYPES));
+                    launch.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multi);
+                } else {
+                    // Список всех приложений, которые умеют выбирать файлы (CX Проводник, «Файлы», галерея…).
+                    launch = Intent.createChooser(get, "Чем выбрать файл");
+                }
                 try {
-                    startActivityForResult(i, REQ_FILES);
+                    startActivityForResult(launch, REQ_FILES);
                 } catch (ActivityNotFoundException e) {
                     try {
                         Intent d = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         d.addCategory(Intent.CATEGORY_OPENABLE);
                         d.setType("*/*");
-                        d.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                        d.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multi);
                         startActivityForResult(d, REQ_FILES);
                     } catch (ActivityNotFoundException e2) {
                         fileCallback = null;
@@ -214,6 +228,17 @@ public class MainActivity extends Activity {
         if (requestCode == ArController.REQ_CAMERA && ar != null) {
             ar.onCameraPermission(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
         }
+    }
+
+    private boolean cxInstalled() {
+        try { getPackageManager().getPackageInfo(CX, 0); return true; } catch (PackageManager.NameNotFoundException e) { return false; }
+    }
+
+    /** cx — сразу CX Проводник, ask — список приложений, system — встроенный выбор файлов. */
+    private String pickerMode() {
+        String m = getSharedPreferences("orbita", MODE_PRIVATE).getString("picker2", null);
+        if (m == null) m = cxInstalled() ? "cx" : "ask";
+        return m;
     }
 
     private void callJs(String code) {
@@ -474,10 +499,16 @@ public class MainActivity extends Activity {
 
         /** Как выбирать файлы: "ask" — список приложений (CX Проводник и др.), "system" — встроенный выбор. */
         @JavascriptInterface
-        public String getPicker() { return getSharedPreferences("orbita", MODE_PRIVATE).getString("picker", "ask"); }
+        public String getPicker() { return pickerMode(); }
 
         @JavascriptInterface
-        public void setPicker(String mode) { getSharedPreferences("orbita", MODE_PRIVATE).edit().putString("picker", "system".equals(mode) ? "system" : "ask").apply(); }
+        public void setPicker(String mode) {
+            String m = "system".equals(mode) || "cx".equals(mode) ? mode : "ask";
+            getSharedPreferences("orbita", MODE_PRIVATE).edit().putString("picker2", m).apply();
+        }
+
+        @JavascriptInterface
+        public boolean hasCX() { return cxInstalled(); }
 
         /** Открыть папку «Загрузки/Орбита 3D» в файловом менеджере (CX Проводник и др.). */
         @JavascriptInterface

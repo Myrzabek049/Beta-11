@@ -1191,9 +1191,10 @@ async function renderSettings() {
     <div class="group" style="padding:10px 14px">
       <div class="note" style="margin:0 0 8px">Чем выбирать файлы по кнопке «Выбрать файл»</div>
       <div class="seg" data-picker>
-        <button data-v="ask" class="${android.getPicker() !== 'system' ? 'on' : ''}">Спрашивать (CX Проводник и др.)</button>
-        <button data-v="system" class="${android.getPicker() === 'system' ? 'on' : ''}">Системный выбор</button>
+        ${[...(android.hasCX?.() ? [['cx', 'CX Проводник']] : []), ['ask', 'Спрашивать каждый раз'], ['system', 'Системный выбор']]
+          .map(([k, l]) => `<button data-v="${k}" class="${android.getPicker() === k ? 'on' : ''}">${l}</button>`).join('')}
       </div>
+      ${android.hasCX?.() ? '' : '<p class="note" style="margin:8px 0 0">CX Проводник не найден на телефоне — пункт «CX Проводник» появится, когда он установлен.</p>'}
       <p class="note" style="margin:8px 0 0">В CX Проводнике нажмите на 3D-файл → «Открыть с помощью» → «Орбита 3D». Сохранённое приложением лежит в папке «Download / Орбита 3D».</p>
     </div>
     <div class="group">${rowBtn('saved-folder', 'folder', 'amber', 'Открыть папку с сохранёнными', 'Download / Орбита 3D — в проводнике')}</div>` : ''}
@@ -1221,7 +1222,7 @@ function bindHub() {
   hub.querySelectorAll('[data-smenu]').forEach((b) => b.onclick = () => sampleMenu(b.dataset.smenu));
   hub.querySelectorAll('[data-picker] button').forEach((b) => b.onclick = () => {
     android?.setPicker?.(b.dataset.v);
-    toast(b.dataset.v === 'system' ? 'Файлы — через системный выбор' : 'При выборе файла появится список приложений: выберите CX Проводник и «Всегда»', 4000);
+    toast({ cx: 'Файлы будут выбираться в CX Проводнике', system: 'Файлы — через системный выбор', ask: 'При выборе файла появится список приложений' }[b.dataset.v], 3500);
     showHub('settings');
   });
   hub.querySelectorAll('[data-theme-opt]').forEach((b) => b.onclick = () => { setTheme(b.dataset.themeOpt); showHub('settings'); });
